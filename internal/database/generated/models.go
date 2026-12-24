@@ -13,6 +13,7 @@ type Folder struct {
 	OwnerID  pgtype.UUID
 	ParentID pgtype.UUID
 	Name     string
+	Archived bool
 }
 
 type JellyfinConnection struct {
@@ -29,6 +30,7 @@ type Page struct {
 	Title    string
 	Markdown string
 	Revision int32
+	Archived bool
 }
 
 type Session struct {

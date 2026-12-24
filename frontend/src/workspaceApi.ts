@@ -12,7 +12,7 @@ export class WorkspaceError extends Error {
   }
 }
 
-async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT', body?: object, signal?: AbortSignal): Promise<T> {
+async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
     method,
     credentials: 'same-origin',
@@ -25,7 +25,7 @@ async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT', body?: o
     const problem = await response.json().catch(() => null)
     throw new WorkspaceError(response.status, problem?.detail ?? 'The workspace request failed.')
   }
-  return response.json() as Promise<T>
+  return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 export function loadWorkspace(signal?: AbortSignal) {
@@ -46,4 +46,20 @@ export function loadPage(id: string, signal: AbortSignal) {
 
 export function savePage(id: string, body: Schemas['UpdatePageInputBody']) {
   return request<Page>(`/api/v1/pages/${encodeURIComponent(id)}`, 'PUT', body)
+}
+
+export function setPageArchived(id: string, body: Schemas['SetPageArchivedInputBody']) {
+  return request<Page>(`/api/v1/pages/${encodeURIComponent(id)}/archive`, 'PUT', body)
+}
+
+export function deletePage(id: string, revision: number) {
+  return request<void>(`/api/v1/pages/${encodeURIComponent(id)}?revision=${revision}`, 'DELETE')
+}
+
+export function setFolderArchived(id: string, body: Schemas['SetFolderArchivedInputBody']) {
+  return request<Folder>(`/api/v1/folders/${encodeURIComponent(id)}/archive`, 'PUT', body)
+}
+
+export function deleteFolder(id: string) {
+  return request<void>(`/api/v1/folders/${encodeURIComponent(id)}`, 'DELETE')
 }

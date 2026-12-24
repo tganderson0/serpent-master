@@ -13,8 +13,9 @@ import (
 
 const createFolder = `-- name: CreateFolder :one
 INSERT INTO folders (owner_id, parent_id, name)
-VALUES ($1, $2, $3)
-RETURNING id, parent_id, name
+SELECT $1::uuid, $2::uuid, $3::text
+WHERE NOT workspace_folder_archived($1, $2)
+RETURNING id, parent_id, name, archived
 `
 
 type CreateFolderParams struct {
@@ -27,19 +28,26 @@ type CreateFolderRow struct {
 	ID       pgtype.UUID
 	ParentID pgtype.UUID
 	Name     string
+	Archived bool
 }
 
 func (q *Queries) CreateFolder(ctx context.Context, arg CreateFolderParams) (CreateFolderRow, error) {
 	row := q.db.QueryRow(ctx, createFolder, arg.OwnerID, arg.ParentID, arg.Name)
 	var i CreateFolderRow
-	err := row.Scan(&i.ID, &i.ParentID, &i.Name)
+	err := row.Scan(
+		&i.ID,
+		&i.ParentID,
+		&i.Name,
+		&i.Archived,
+	)
 	return i, err
 }
 
 const createPage = `-- name: CreatePage :one
 INSERT INTO pages (owner_id, folder_id, title)
-VALUES ($1, $2, $3)
-RETURNING id, owner_id, folder_id, title, markdown, revision
+SELECT $1::uuid, $2::uuid, $3::text
+WHERE NOT workspace_folder_archived($1, $2)
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived
 `
 
 type CreatePageParams struct {
@@ -58,12 +66,49 @@ func (q *Queries) CreatePage(ctx context.Context, arg CreatePageParams) (Page, e
 		&i.Title,
 		&i.Markdown,
 		&i.Revision,
+		&i.Archived,
 	)
 	return i, err
 }
 
+const deleteFolder = `-- name: DeleteFolder :execrows
+DELETE FROM folders WHERE owner_id = $1 AND id = $2
+  AND NOT workspace_folder_archived(owner_id, parent_id)
+`
+
+type DeleteFolderParams struct {
+	OwnerID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+func (q *Queries) DeleteFolder(ctx context.Context, arg DeleteFolderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteFolder, arg.OwnerID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deletePage = `-- name: DeletePage :execrows
+DELETE FROM pages WHERE owner_id = $1 AND id = $2 AND revision = $3 AND NOT workspace_folder_archived(owner_id, folder_id)
+`
+
+type DeletePageParams struct {
+	OwnerID  pgtype.UUID
+	ID       pgtype.UUID
+	Revision int32
+}
+
+func (q *Queries) DeletePage(ctx context.Context, arg DeletePageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePage, arg.OwnerID, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPage = `-- name: GetPage :one
-SELECT id, owner_id, folder_id, title, markdown, revision FROM pages WHERE owner_id = $1 AND id = $2
+SELECT id, owner_id, folder_id, title, markdown, revision, archived FROM pages WHERE owner_id = $1 AND id = $2 AND NOT workspace_folder_archived(owner_id, folder_id)
 `
 
 type GetPageParams struct {
@@ -81,18 +126,20 @@ func (q *Queries) GetPage(ctx context.Context, arg GetPageParams) (Page, error) 
 		&i.Title,
 		&i.Markdown,
 		&i.Revision,
+		&i.Archived,
 	)
 	return i, err
 }
 
 const listFolders = `-- name: ListFolders :many
-SELECT id, parent_id, name FROM folders WHERE owner_id = $1 ORDER BY lower(name), id
+SELECT id, parent_id, name, archived FROM folders WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, parent_id) ORDER BY lower(name), id
 `
 
 type ListFoldersRow struct {
 	ID       pgtype.UUID
 	ParentID pgtype.UUID
 	Name     string
+	Archived bool
 }
 
 func (q *Queries) ListFolders(ctx context.Context, ownerID pgtype.UUID) ([]ListFoldersRow, error) {
@@ -104,7 +151,12 @@ func (q *Queries) ListFolders(ctx context.Context, ownerID pgtype.UUID) ([]ListF
 	var items []ListFoldersRow
 	for rows.Next() {
 		var i ListFoldersRow
-		if err := rows.Scan(&i.ID, &i.ParentID, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.Name,
+			&i.Archived,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -116,13 +168,14 @@ func (q *Queries) ListFolders(ctx context.Context, ownerID pgtype.UUID) ([]ListF
 }
 
 const listPages = `-- name: ListPages :many
-SELECT id, folder_id, title FROM pages WHERE owner_id = $1 ORDER BY lower(title), id
+SELECT id, folder_id, title, archived FROM pages WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, folder_id) ORDER BY lower(title), id
 `
 
 type ListPagesRow struct {
 	ID       pgtype.UUID
 	FolderID pgtype.UUID
 	Title    string
+	Archived bool
 }
 
 func (q *Queries) ListPages(ctx context.Context, ownerID pgtype.UUID) ([]ListPagesRow, error) {
@@ -134,7 +187,12 @@ func (q *Queries) ListPages(ctx context.Context, ownerID pgtype.UUID) ([]ListPag
 	var items []ListPagesRow
 	for rows.Next() {
 		var i ListPagesRow
-		if err := rows.Scan(&i.ID, &i.FolderID, &i.Title); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.FolderID,
+			&i.Title,
+			&i.Archived,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -145,12 +203,81 @@ func (q *Queries) ListPages(ctx context.Context, ownerID pgtype.UUID) ([]ListPag
 	return items, nil
 }
 
+const setFolderArchived = `-- name: SetFolderArchived :one
+UPDATE folders SET archived = $1
+WHERE owner_id = $2 AND id = $3
+  AND NOT workspace_folder_archived(owner_id, parent_id)
+RETURNING id, parent_id, name, archived
+`
+
+type SetFolderArchivedParams struct {
+	Archived bool
+	OwnerID  pgtype.UUID
+	ID       pgtype.UUID
+}
+
+type SetFolderArchivedRow struct {
+	ID       pgtype.UUID
+	ParentID pgtype.UUID
+	Name     string
+	Archived bool
+}
+
+func (q *Queries) SetFolderArchived(ctx context.Context, arg SetFolderArchivedParams) (SetFolderArchivedRow, error) {
+	row := q.db.QueryRow(ctx, setFolderArchived, arg.Archived, arg.OwnerID, arg.ID)
+	var i SetFolderArchivedRow
+	err := row.Scan(
+		&i.ID,
+		&i.ParentID,
+		&i.Name,
+		&i.Archived,
+	)
+	return i, err
+}
+
+const setPageArchived = `-- name: SetPageArchived :one
+UPDATE pages
+SET archived = $1, revision = revision + 1
+WHERE owner_id = $2 AND id = $3 AND revision = $4
+  AND NOT workspace_folder_archived(owner_id, folder_id)
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived
+`
+
+type SetPageArchivedParams struct {
+	Archived bool
+	OwnerID  pgtype.UUID
+	ID       pgtype.UUID
+	Revision int32
+}
+
+func (q *Queries) SetPageArchived(ctx context.Context, arg SetPageArchivedParams) (Page, error) {
+	row := q.db.QueryRow(ctx, setPageArchived,
+		arg.Archived,
+		arg.OwnerID,
+		arg.ID,
+		arg.Revision,
+	)
+	var i Page
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.FolderID,
+		&i.Title,
+		&i.Markdown,
+		&i.Revision,
+		&i.Archived,
+	)
+	return i, err
+}
+
 const updatePage = `-- name: UpdatePage :one
 UPDATE pages
 SET title = $1, folder_id = $2, markdown = $3,
     revision = revision + 1
-WHERE owner_id = $4 AND id = $5 AND revision = $6
-RETURNING id, owner_id, folder_id, title, markdown, revision
+WHERE owner_id = $4 AND id = $5 AND revision = $6 AND NOT archived
+  AND NOT workspace_folder_archived(owner_id, pages.folder_id)
+  AND NOT workspace_folder_archived(owner_id, $2)
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived
 `
 
 type UpdatePageParams struct {
@@ -179,6 +306,7 @@ func (q *Queries) UpdatePage(ctx context.Context, arg UpdatePageParams) (Page, e
 		&i.Title,
 		&i.Markdown,
 		&i.Revision,
+		&i.Archived,
 	)
 	return i, err
 }

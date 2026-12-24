@@ -296,14 +296,14 @@ func TestAuthPostgres(t *testing.T) {
 		path := "/pages/" + id
 		const markdown = "# Meeting notes\n\n:::callout\nRemember this.\n:::\n"
 		update := encode(map[string]any{
-			"title": "Meeting notes", "folder_id": nil, "markdown": markdown, "revision": page["revision"],
+			"title": "Meeting notes", "folder_id": root["id"], "markdown": markdown, "revision": page["revision"],
 		})
 		call(router, "GET", path, "", otherCookie, 404)
 		call(router, "PUT", path, update, otherCookie, 404)
 		call(router, "PUT", path, update, next, 200)
 		call(router, "PUT", path, update, next, 409)
 		reopened := decode(call(router, "GET", path, "", next, 200))
-		if reopened["markdown"] != markdown || reopened["title"] != "Meeting notes" || reopened["folder_id"] != nil || reopened["revision"] != float64(2) {
+		if reopened["markdown"] != markdown || reopened["title"] != "Meeting notes" || reopened["folder_id"] != root["id"] || reopened["revision"] != float64(2) {
 			t.Fatalf("unexpected reopened page: %v", reopened)
 		}
 		index := call(router, "GET", "/workspace", "", next, 200).Body.String()
@@ -313,6 +313,90 @@ func TestAuthPostgres(t *testing.T) {
 		empty := call(router, "GET", "/workspace", "", otherCookie, 200).Body.String()
 		if !strings.Contains(empty, `"folders":[]`) || !strings.Contains(empty, `"pages":[]`) {
 			t.Fatalf("unexpected workspace for other account: %s", empty)
+		}
+
+		archive := encode(map[string]any{"archived": true, "revision": reopened["revision"]})
+		call(router, "PUT", path+"/archive", archive, nil, 401)
+		call(router, "PUT", path+"/archive", archive, otherCookie, 404)
+		archived := decode(call(router, "PUT", path+"/archive", archive, next, 200))
+		if archived["archived"] != true || archived["revision"] != float64(3) {
+			t.Fatalf("unexpected archived page: %v", archived)
+		}
+		archiveIndex := decode(call(router, "GET", "/workspace", "", next, 200))
+		activePages := archiveIndex["pages"].([]any)
+		archivedPages := archiveIndex["archived_pages"].([]any)
+		if len(activePages) != 0 || len(archivedPages) != 1 || archivedPages[0].(map[string]any)["id"] != id {
+			t.Fatalf("unexpected archive index: %v", archiveIndex)
+		}
+		otherIndex := decode(call(router, "GET", "/workspace", "", otherCookie, 200))
+		if len(otherIndex["archived_pages"].([]any)) != 0 {
+			t.Fatalf("archive leaked to another account: %v", otherIndex)
+		}
+		call(router, "PUT", path+"/archive", archive, next, 409)
+		call(router, "PUT", path, encode(map[string]any{
+			"title": "Archived edit", "folder_id": archived["folder_id"], "markdown": "Changed", "revision": archived["revision"],
+		}), next, 409)
+		call(router, "DELETE", path+"?revision=3", "", otherCookie, 404)
+		call(router, "DELETE", path+"?revision=2", "", next, 409)
+
+		restore := encode(map[string]any{"archived": false, "revision": archived["revision"]})
+		restored := decode(call(router, "PUT", path+"/archive", restore, next, 200))
+		if restored["archived"] != false || restored["revision"] != float64(4) ||
+			restored["markdown"] != markdown || restored["title"] != reopened["title"] || restored["folder_id"] != reopened["folder_id"] {
+			t.Fatalf("unexpected restored page: %v", restored)
+		}
+		restoredIndex := decode(call(router, "GET", "/workspace", "", next, 200))
+		if len(restoredIndex["pages"].([]any)) != 1 || len(restoredIndex["archived_pages"].([]any)) != 0 {
+			t.Fatalf("unexpected restored index: %v", restoredIndex)
+		}
+		call(router, "DELETE", path+"?revision=4", "", next, 204)
+		call(router, "GET", path, "", next, 404)
+		call(router, "PUT", path+"/archive", restore, next, 404)
+		if deletedIndex := call(router, "GET", "/workspace", "", next, 200).Body.String(); strings.Contains(deletedIndex, id) {
+			t.Fatalf("deleted page still listed: %s", deletedIndex)
+		}
+
+		childID := child["id"].(string)
+		rootPath := "/folders/" + root["id"].(string)
+		newChildPage := func(title string) string {
+			body := encode(map[string]any{"title": title, "folder_id": childID})
+			return decode(call(router, "POST", "/pages", body, next, 201))["id"].(string)
+		}
+		activeID := newChildPage("Active notes")
+		archivedID := newChildPage("Archived notes")
+		call(router, "PUT", "/pages/"+archivedID+"/archive", `{"archived":true,"revision":1}`, next, 200)
+		call(router, "PUT", rootPath+"/archive", `{"archived":true}`, otherCookie, 404)
+		call(router, "DELETE", rootPath, "", otherCookie, 404)
+		archivedFolder := decode(call(router, "PUT", rootPath+"/archive", `{"archived":true}`, next, 200))
+		if archivedFolder["archived"] != true {
+			t.Fatalf("unexpected archived folder: %v", archivedFolder)
+		}
+		folderArchiveIndex := call(router, "GET", "/workspace", "", next, 200).Body.String()
+		for _, hiddenID := range []string{childID, activeID, archivedID} {
+			if strings.Contains(folderArchiveIndex, hiddenID) {
+				t.Fatalf("archived folder contents still listed: %s", folderArchiveIndex)
+			}
+		}
+		call(router, "GET", "/pages/"+activeID, "", next, 404)
+		call(router, "POST", "/pages", createBody, next, 404)
+		call(router, "POST", "/folders", childBody, next, 404)
+		call(router, "DELETE", "/folders/"+childID, "", next, 404)
+
+		call(router, "PUT", rootPath+"/archive", `{"archived":false}`, next, 200)
+		restoredActive := decode(call(router, "GET", "/pages/"+activeID, "", next, 200))
+		restoredArchived := decode(call(router, "GET", "/pages/"+archivedID, "", next, 200))
+		if restoredActive["folder_id"] != childID || restoredActive["archived"] != false ||
+			restoredArchived["folder_id"] != childID || restoredArchived["archived"] != true {
+			t.Fatalf("restoring folder changed its pages: %v, %v", restoredActive, restoredArchived)
+		}
+		call(router, "PUT", rootPath+"/archive", `{"archived":true}`, next, 200)
+		call(router, "DELETE", rootPath, "", next, 204)
+		call(router, "PUT", rootPath+"/archive", `{"archived":false}`, next, 404)
+		call(router, "GET", "/pages/"+activeID, "", next, 404)
+		call(router, "GET", "/pages/"+archivedID, "", next, 404)
+		var remaining int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM folders WHERE id = $1", childID).Scan(&remaining); err != nil || remaining != 0 {
+			t.Fatalf("subfolder still present after permanent delete: count %d, error %v", remaining, err)
 		}
 	}
 

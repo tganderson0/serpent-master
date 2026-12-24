@@ -32,6 +32,7 @@ type folder struct {
 	ID       string  `json:"id" format:"uuid"`
 	ParentID *string `json:"parent_id" format:"uuid"`
 	Name     string  `json:"name"`
+	Archived bool    `json:"archived"`
 }
 
 type pageSummary struct {
@@ -46,12 +47,14 @@ type page struct {
 	Title    string  `json:"title"`
 	Markdown string  `json:"markdown"`
 	Revision int32   `json:"revision"`
+	Archived bool    `json:"archived"`
 }
 
 type workspaceResponse struct {
 	Body struct {
-		Folders []folder      `json:"folders"`
-		Pages   []pageSummary `json:"pages"`
+		Folders       []folder      `json:"folders"`
+		Pages         []pageSummary `json:"pages"`
+		ArchivedPages []pageSummary `json:"archived_pages"`
 	}
 }
 
@@ -83,6 +86,30 @@ type updatePageInput struct {
 	}
 }
 
+type setPageArchivedInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Archived bool  `json:"archived"`
+		Revision int32 `json:"revision" minimum:"1"`
+	}
+}
+
+type deletePageInput struct {
+	ID       string `path:"id" format:"uuid"`
+	Revision int32  `query:"revision" required:"true" minimum:"1"`
+}
+
+type folderIDInput struct {
+	ID string `path:"id" format:"uuid"`
+}
+
+type setFolderArchivedInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Archived bool `json:"archived"`
+	}
+}
+
 type folderResponse struct{ Body folder }
 type pageResponse struct{ Body page }
 
@@ -99,6 +126,14 @@ func Register(api huma.API, service *Service) {
 		DefaultStatus: http.StatusCreated, MaxBodyBytes: 4096, Errors: []int{401, 404},
 	}, service.createFolder)
 	huma.Register(api, huma.Operation{
+		OperationID: "set-folder-archived", Method: http.MethodPut, Path: "/api/v1/folders/{id}/archive",
+		MaxBodyBytes: 4096, Errors: []int{401, 404},
+	}, service.setFolderArchived)
+	huma.Register(api, huma.Operation{
+		OperationID: "delete-folder", Method: http.MethodDelete, Path: "/api/v1/folders/{id}",
+		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404},
+	}, service.deleteFolder)
+	huma.Register(api, huma.Operation{
 		OperationID: "create-page", Method: http.MethodPost, Path: "/api/v1/pages",
 		DefaultStatus: http.StatusCreated, MaxBodyBytes: 4096, Errors: []int{401, 404},
 	}, service.createPage)
@@ -110,6 +145,14 @@ func Register(api huma.API, service *Service) {
 		OperationID: "update-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}",
 		MaxBodyBytes: 6*maxMarkdownBytes + 4096, Errors: []int{401, 404, 409, 413},
 	}, service.updatePage)
+	huma.Register(api, huma.Operation{
+		OperationID: "set-page-archived", Method: http.MethodPut, Path: "/api/v1/pages/{id}/archive",
+		MaxBodyBytes: 4096, Errors: []int{401, 404, 409},
+	}, service.setPageArchived)
+	huma.Register(api, huma.Operation{
+		OperationID: "delete-page", Method: http.MethodDelete, Path: "/api/v1/pages/{id}",
+		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404, 409},
+	}, service.deletePage)
 }
 
 func (s *Service) owner(ctx context.Context) (pgtype.UUID, error) {
@@ -134,12 +177,18 @@ func (s *Service) list(ctx context.Context, _ *struct{}) (*workspaceResponse, er
 	}
 	out := &workspaceResponse{}
 	out.Body.Folders = make([]folder, 0, len(folders))
-	out.Body.Pages = make([]pageSummary, 0, len(pages))
+	out.Body.Pages = []pageSummary{}
+	out.Body.ArchivedPages = []pageSummary{}
 	for _, f := range folders {
-		out.Body.Folders = append(out.Body.Folders, folder{f.ID.String(), optionalID(f.ParentID), f.Name})
+		out.Body.Folders = append(out.Body.Folders, folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived})
 	}
 	for _, p := range pages {
-		out.Body.Pages = append(out.Body.Pages, pageSummary{p.ID.String(), optionalID(p.FolderID), p.Title})
+		summary := pageSummary{p.ID.String(), optionalID(p.FolderID), p.Title}
+		if p.Archived {
+			out.Body.ArchivedPages = append(out.Body.ArchivedPages, summary)
+		} else {
+			out.Body.Pages = append(out.Body.Pages, summary)
+		}
 	}
 	return out, nil
 }
@@ -158,10 +207,53 @@ func (s *Service) createFolder(ctx context.Context, input *createFolderInput) (*
 		return nil, err
 	}
 	f, err := s.queries.CreateFolder(ctx, generated.CreateFolderParams{OwnerID: owner, ParentID: parent, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, huma.Error404NotFound("Folder not found.")
+	}
 	if err != nil {
 		return nil, s.databaseError(ctx, "create folder", err)
 	}
-	return &folderResponse{Body: folder{f.ID.String(), optionalID(f.ParentID), f.Name}}, nil
+	return &folderResponse{Body: folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived}}, nil
+}
+
+func (s *Service) setFolderArchived(ctx context.Context, input *setFolderArchivedInput) (*folderResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.queries.SetFolderArchived(ctx, generated.SetFolderArchivedParams{
+		OwnerID: owner, ID: id, Archived: input.Body.Archived,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, huma.Error404NotFound("Folder not found.")
+	}
+	if err != nil {
+		return nil, s.databaseError(ctx, "change folder archive state", err)
+	}
+	return &folderResponse{Body: folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived}}, nil
+}
+
+func (s *Service) deleteFolder(ctx context.Context, input *folderIDInput) (*struct{}, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := s.queries.DeleteFolder(ctx, generated.DeleteFolderParams{OwnerID: owner, ID: id})
+	if err != nil {
+		return nil, s.databaseError(ctx, "delete folder", err)
+	}
+	if deleted == 0 {
+		return nil, huma.Error404NotFound("Folder not found.")
+	}
+	return nil, nil
 }
 
 func (s *Service) createPage(ctx context.Context, input *createPageInput) (*pageResponse, error) {
@@ -178,6 +270,9 @@ func (s *Service) createPage(ctx context.Context, input *createPageInput) (*page
 		return nil, err
 	}
 	p, err := s.queries.CreatePage(ctx, generated.CreatePageParams{OwnerID: owner, FolderID: folderID, Title: title})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, huma.Error404NotFound("Folder not found.")
+	}
 	if err != nil {
 		return nil, s.databaseError(ctx, "create page", err)
 	}
@@ -239,10 +334,60 @@ func (s *Service) updatePage(ctx context.Context, input *updatePageInput) (*page
 	return respondPage(p), nil
 }
 
+func (s *Service) setPageArchived(ctx context.Context, input *setPageArchivedInput) (*pageResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.queries.SetPageArchived(ctx, generated.SetPageArchivedParams{
+		OwnerID: owner, ID: id, Revision: input.Body.Revision, Archived: input.Body.Archived,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, s.pageMutationConflict(ctx, owner, id)
+	}
+	if err != nil {
+		return nil, s.databaseError(ctx, "change page archive state", err)
+	}
+	return respondPage(p), nil
+}
+
+func (s *Service) deletePage(ctx context.Context, input *deletePageInput) (*struct{}, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := s.queries.DeletePage(ctx, generated.DeletePageParams{
+		OwnerID: owner, ID: id, Revision: input.Revision,
+	})
+	if err != nil {
+		return nil, s.databaseError(ctx, "delete page", err)
+	}
+	if deleted == 0 {
+		return nil, s.pageMutationConflict(ctx, owner, id)
+	}
+	return nil, nil
+}
+
+func (s *Service) pageMutationConflict(ctx context.Context, owner, id pgtype.UUID) error {
+	_, err := s.queries.GetPage(ctx, generated.GetPageParams{OwnerID: owner, ID: id})
+	if err != nil {
+		return s.databaseError(ctx, "get page", err)
+	}
+	return huma.Error409Conflict("This page changed since you opened it. Reopen it and try again.")
+}
+
 func respondPage(p generated.Page) *pageResponse {
 	return &pageResponse{Body: page{
 		ID: p.ID.String(), FolderID: optionalID(p.FolderID), Title: p.Title,
-		Markdown: p.Markdown, Revision: p.Revision,
+		Markdown: p.Markdown, Revision: p.Revision, Archived: p.Archived,
 	}}
 }
 

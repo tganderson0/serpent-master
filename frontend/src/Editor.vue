@@ -19,9 +19,10 @@ import { savePage, type Folder, type Page } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 
-const props = defineProps<{ page: Page; folders: { folder: Folder; path: string }[] }>()
+const props = defineProps<{ page: Page; pageActionBusy?: boolean; folders: { folder: Folder; path: string }[] }>()
 const emit = defineEmits<{
   saved: [page: Page]
+  pageAction: [action: 'archive' | 'restore' | 'delete']
   headings: [items: HeadingLink[]]
   activeHeading: [id: string | null]
 }>()
@@ -36,7 +37,8 @@ const opening = ref(false)
 const notice = ref('')
 const root = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
-const editButton = ref<HTMLButtonElement>()
+const pageActionsButton = ref<HTMLButtonElement>()
+const pageActionsDialog = ref<HTMLDialogElement>()
 const ready = ref(false)
 const editing = ref(false)
 const error = ref('')
@@ -248,13 +250,14 @@ onBeforeUnmount(() => {
 
 async function setEditing(value: boolean) {
   if (!editor || !ready.value) return
+  if (value) pageActionsDialog.value?.close()
   editor.setReadonly(!value)
   editing.value = value
   await nextTick()
   if (editing.value) {
     editor.editor.action((ctx) => ctx.get(editorViewCtx).focus())
   } else {
-    editButton.value?.focus()
+    pageActionsButton.value?.focus()
   }
 }
 
@@ -305,9 +308,26 @@ async function save() {
   }
 }
 
+function dismissPageActions(event: MouseEvent) {
+  const dialog = pageActionsDialog.value
+  if (!dialog) return
+
+  const bounds = dialog.getBoundingClientRect()
+  if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+      event.clientY < bounds.top || event.clientY >= bounds.bottom) {
+    dialog.close()
+  }
+}
+
+function requestPageAction(action: 'archive' | 'restore' | 'delete') {
+  pageActionsDialog.value?.close()
+  emit('pageAction', action)
+}
+
 function downloadMarkdown() {
   if (!editor || !ready.value) return
 
+  pageActionsDialog.value?.close()
   const url = URL.createObjectURL(new Blob([editor.getMarkdown()], { type: 'text/markdown;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
@@ -322,22 +342,65 @@ function downloadMarkdown() {
     <div class="min-w-0">
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 class="min-w-0 flex-1 break-words text-2xl font-semibold tracking-tight">{{ title }}</h2>
-        <button ref="editButton" type="button" aria-label="Edit page" title="Edit page"
-          class="rounded-md border border-slate-300 dark:border-slate-600 p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
-          :disabled="!ready" @click="setEditing(true)">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
-            stroke-linecap="round" stroke-linejoin="round" class="size-5">
-            <path d="M13.5 6.5l4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
+        <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
+        <button ref="pageActionsButton" type="button" aria-label="Page actions" aria-haspopup="dialog"
+          title="Page actions" class="page-action-icon border border-slate-300 dark:border-slate-600"
+          :disabled="pageActionBusy" @click="pageActionsDialog?.showModal()">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
+            <circle cx="5" cy="12" r="1.75" />
+            <circle cx="12" cy="12" r="1.75" />
+            <circle cx="19" cy="12" r="1.75" />
           </svg>
         </button>
-        <button type="button" aria-label="Download Markdown" title="Download Markdown"
-          class="rounded-md border border-slate-300 dark:border-slate-600 p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
-          :disabled="!ready" @click="downloadMarkdown">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
-            stroke-linecap="round" stroke-linejoin="round" class="size-5">
-            <path d="M12 3v12m-4-4 4 4 4-4M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
-          </svg>
-        </button>
+        <dialog ref="pageActionsDialog" aria-labelledby="page-actions-title" @click.self="dismissPageActions"
+          class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50 backdrop:backdrop-blur-[2px] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+          <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+            <div class="min-w-0">
+              <h3 id="page-actions-title" class="text-lg font-semibold">Page actions</h3>
+              <p class="truncate text-sm text-slate-600 dark:text-slate-400" :title="title">{{ title }}</p>
+            </div>
+            <form method="dialog">
+              <button type="submit" aria-label="Close" title="Close" autofocus class="page-action-icon">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" class="size-5">
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
+              </button>
+            </form>
+          </div>
+          <div class="grid gap-1 p-2.5 text-sm">
+            <button v-if="!page.archived" type="button" class="page-action-option"
+              :disabled="!ready" @click="setEditing(true)">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                <path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
+              </svg>
+              Edit
+            </button>
+            <button type="button" class="page-action-option"
+              :disabled="!ready" @click="downloadMarkdown">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" />
+              </svg>
+              Download Markdown
+            </button>
+            <button type="button" class="page-action-option"
+              :disabled="dirty || busy || opening" @click="requestPageAction(page.archived ? 'restore' : 'archive')">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                <path v-if="page.archived" d="M4 11a8 8 0 1 1 2 6M4 5v6h6" />
+                <path v-else d="M4 4h16v4H4zM6 8v12h12V8m-8 4h4" />
+              </svg>
+              {{ page.archived ? 'Restore' : 'Archive' }}
+            </button>
+            <div class="mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+              <button type="button" class="page-action-option text-red-800 dark:text-red-300"
+                :disabled="dirty || busy || opening" @click="requestPageAction('delete')">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                  <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+                </svg>
+                Delete
+              </button>
+            </div>
+          </div>
+        </dialog>
       </header>
 
       <form v-else class="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4" @submit.prevent="save">
@@ -350,7 +413,7 @@ function downloadMarkdown() {
           <label class="max-w-full text-sm font-medium">
             Folder
             <select v-model="folderId" class="mt-1 block max-w-60 rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1.5">
-              <option value="">Workspace root</option>
+              <option value="">Top level</option>
               <option v-for="{ folder, path } in folders" :key="folder.id" :value="folder.id">{{ path }}</option>
             </select>
           </label>
@@ -451,5 +514,17 @@ function downloadMarkdown() {
   .document-editor .copy-heading-link:focus-visible {
     opacity: 1;
   }
+}
+</style>
+
+<style scoped>
+@reference "./style.css";
+
+.page-action-option {
+  @apply flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left font-medium hover:bg-slate-100 disabled:opacity-60 dark:hover:bg-slate-800;
+}
+
+.page-action-icon {
+  @apply inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800;
 }
 </style>
