@@ -1,6 +1,6 @@
 # Serpentmaster
 
-Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API. PostgreSQL holds accounts and sessions. Vue 3, TypeScript, Vite, Tailwind CSS v4, Vue Router, and Pinia make up the frontend.
+Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API. PostgreSQL holds accounts, sessions, folders, and Markdown pages. Vue 3, TypeScript, Vite, Tailwind CSS v4, Vue Router, and Pinia make up the frontend.
 
 ## Run and verify
 
@@ -18,3 +18,10 @@ Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API
 - Public registration is enabled by default in development and opt-in in production. Production uses HTTPS and a Secure, HttpOnly, SameSite=Lax host-only cookie. Use Go's cross-origin protection and do not trust forwarded client addresses unless a trusted proxy policy has been implemented.
 
 Registration, login, logout, and current-user lookup are implemented. Account administration, password changes and resets, and account-wide session revocation are future work. Keep authentication independent of external identity or email services.
+
+## Workspace and Markdown
+
+- The signed-in workspace is at `/editor`. Pages can be opened directly at `/editor/:pageId`. Folders can be nested. Pages can be renamed and moved with the Save page action.
+- `internal/workspace` owns the workspace API. Scope every workspace query to the authenticated account. The composite foreign keys enforce same-owner folder relationships. Page updates include the last-read revision and return HTTP 409 on stale writes.
+- `frontend/src/Workspace.vue` owns folder navigation and page loading. `frontend/src/Editor.vue` uses Milkdown Crepe (ProseMirror) for formatted editing and Markdown shortcuts. Pages open in read-only View mode. Use the pencil button to edit. Changes save explicitly to PostgreSQL, and Markdown files can be opened and downloaded.
+- `frontend/src/callout.ts` defines the Callout node using Milkdown Kit and `remark-directive`. Keep parsing and serialization paired when adding custom nodes, and check that a block survives a save and reopen. Callouts persist as `:::callout` directives.

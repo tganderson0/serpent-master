@@ -21,6 +21,7 @@ import (
 
 	"serpentmaster/internal/auth"
 	"serpentmaster/internal/database/generated"
+	"serpentmaster/internal/workspace"
 	"serpentmaster/migrations"
 )
 
@@ -52,7 +53,7 @@ func TestAuthPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := Router(pool.Ping, nil, accounts)
+	router := Router(pool.Ping, nil, accounts, workspace.New(generated.New(pool), accounts, logger))
 	username := "test_" + strings.ToLower(rand.Text()[:15])
 	defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", username)
 	password := "long integration password"
@@ -66,7 +67,10 @@ func TestAuthPostgres(t *testing.T) {
 
 	call := func(router http.Handler, method, path, body string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, "https://app.example.com/api/v1/auth/"+path, strings.NewReader(body))
+		if !strings.HasPrefix(path, "/") {
+			path = "/auth/" + path
+		}
+		req := httptest.NewRequest(method, "https://app.example.com/api/v1"+path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -118,6 +122,70 @@ func TestAuthPostgres(t *testing.T) {
 	call(router, "GET", "me", "", first, 401)
 	call(router, "GET", "me", "", next, 200)
 
+	// Workspace writes and references must stay within the signed-in account.
+	{
+		other := "test_" + strings.ToLower(rand.Text()[:15])
+		defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", other)
+		otherAccounts, err := auth.New(generated.New(pool), sessions, logger, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherAuthRouter := Router(pool.Ping, nil, otherAccounts, nil)
+		call(otherAuthRouter, "POST", "register", credentials(other, password), nil, 201)
+		otherCookie := call(otherAuthRouter, "POST", "login", credentials(other, password), nil, 200).Result().Cookies()[0]
+
+		decode := func(response *httptest.ResponseRecorder) map[string]any {
+			t.Helper()
+			var data map[string]any
+			if err := json.Unmarshal(response.Body.Bytes(), &data); err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
+		encode := func(data map[string]any) string {
+			t.Helper()
+			body, err := json.Marshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(body)
+		}
+
+		call(router, "GET", "/workspace", "", nil, 401)
+		root := decode(call(router, "POST", "/folders", `{"name":"Notes"}`, next, 201))
+		childBody := encode(map[string]any{"name": "Meeting notes", "parent_id": root["id"]})
+		call(router, "POST", "/folders", childBody, otherCookie, 404)
+		child := decode(call(router, "POST", "/folders", childBody, next, 201))
+		createBody := encode(map[string]any{"title": "Draft", "folder_id": child["id"]})
+		call(router, "POST", "/pages", createBody, otherCookie, 404)
+		page := decode(call(router, "POST", "/pages", createBody, next, 201))
+		id, ok := page["id"].(string)
+		if !ok || id == "" || page["folder_id"] != child["id"] {
+			t.Fatalf("unexpected created page: %v", page)
+		}
+		path := "/pages/" + id
+		const markdown = "# Meeting notes\n\n:::callout\nRemember this.\n:::\n"
+		update := encode(map[string]any{
+			"title": "Meeting notes", "folder_id": nil, "markdown": markdown, "revision": page["revision"],
+		})
+		call(router, "GET", path, "", otherCookie, 404)
+		call(router, "PUT", path, update, otherCookie, 404)
+		call(router, "PUT", path, update, next, 200)
+		call(router, "PUT", path, update, next, 409)
+		reopened := decode(call(router, "GET", path, "", next, 200))
+		if reopened["markdown"] != markdown || reopened["title"] != "Meeting notes" || reopened["folder_id"] != nil || reopened["revision"] != float64(2) {
+			t.Fatalf("unexpected reopened page: %v", reopened)
+		}
+		index := call(router, "GET", "/workspace", "", next, 200).Body.String()
+		if !strings.Contains(index, id) || !strings.Contains(index, child["id"].(string)) || strings.Contains(index, "Remember this") {
+			t.Fatalf("unexpected workspace index: %s", index)
+		}
+		empty := call(router, "GET", "/workspace", "", otherCookie, 200).Body.String()
+		if !strings.Contains(empty, `"folders":[]`) || !strings.Contains(empty, `"pages":[]`) {
+			t.Fatalf("unexpected workspace for other account: %s", empty)
+		}
+	}
+
 	crossSite := httptest.NewRequest("POST", "https://app.example.com/api/v1/auth/logout", nil)
 	crossSite.Header.Set("Origin", "https://other.example")
 	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -153,7 +221,7 @@ func TestAuthPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	privateRouter := Router(pool.Ping, nil, privateAccounts)
+	privateRouter := Router(pool.Ping, nil, privateAccounts, nil)
 	call(privateRouter, "POST", "register", credentials(username, password), nil, 403)
 
 	// The second service has a fresh client rate limiter.

@@ -89,6 +89,7 @@ onMounted(initialize)
 
     <section v-if="ready && auth.user" class="mt-6" aria-labelledby="account-heading">
       <h2 id="account-heading" class="text-xl font-medium">Signed in as {{ auth.user.username }}</h2>
+      <RouterLink to="/editor" class="mt-4 mr-4 inline-block font-medium underline">Open workspace</RouterLink>
       <button class="mt-4 rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-60" type="button" :disabled="busy" @click="logout">
         {{ busy ? 'Signing out…' : 'Sign out' }}
       </button>

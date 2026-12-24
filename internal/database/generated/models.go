@@ -8,6 +8,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Folder struct {
+	ID       pgtype.UUID
+	OwnerID  pgtype.UUID
+	ParentID pgtype.UUID
+	Name     string
+}
+
+type Page struct {
+	ID       pgtype.UUID
+	OwnerID  pgtype.UUID
+	FolderID pgtype.UUID
+	Title    string
+	Markdown string
+	Revision int32
+}
+
 type Session struct {
 	Token  string
 	Data   []byte

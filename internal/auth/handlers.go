@@ -202,21 +202,34 @@ func (s *Service) logout(ctx context.Context, _ *struct{}) (*struct{}, error) {
 }
 
 func (s *Service) me(ctx context.Context, _ *struct{}) (*userResponse, error) {
+	user, err := s.currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return responseFor(user), nil
+}
+
+func (s *Service) RequireUserID(ctx context.Context) (pgtype.UUID, error) {
+	user, err := s.currentUser(ctx)
+	return user.ID, err
+}
+
+func (s *Service) currentUser(ctx context.Context) (generated.User, error) {
 	var id pgtype.UUID
-	if err := id.Scan(s.sessions.GetString(ctx, userIDKey)); err != nil || !id.Valid {
-		return nil, huma.Error401Unauthorized("Sign in to continue.")
+	if s.sessions == nil || id.Scan(s.sessions.GetString(ctx, userIDKey)) != nil || !id.Valid {
+		return generated.User{}, huma.Error401Unauthorized("Sign in to continue.")
 	}
 	user, err := s.queries.GetUser(ctx, id)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, s.internal(ctx, "load session account", err)
+		return generated.User{}, s.internal(ctx, "load session account", err)
 	}
 	if err != nil || !user.IsActive {
 		if err := s.sessions.Destroy(ctx); err != nil {
-			return nil, s.internal(ctx, "destroy inactive account session", err)
+			return generated.User{}, s.internal(ctx, "destroy inactive account session", err)
 		}
-		return nil, huma.Error401Unauthorized("Sign in to continue.")
+		return generated.User{}, huma.Error401Unauthorized("Sign in to continue.")
 	}
-	return responseFor(user), nil
+	return user, nil
 }
 
 func invalidCredentials() error {

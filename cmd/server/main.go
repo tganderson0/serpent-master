@@ -21,6 +21,7 @@ import (
 	"serpentmaster/internal/config"
 	"serpentmaster/internal/database/generated"
 	"serpentmaster/internal/server"
+	"serpentmaster/internal/workspace"
 	"serpentmaster/migrations"
 )
 
@@ -37,7 +38,7 @@ func run() error {
 
 	args := os.Args[1:]
 	if len(args) == 1 && args[0] == "openapi" {
-		api := server.RegisterAPI(chi.NewRouter(), nil)
+		api := server.RegisterAPI(chi.NewRouter(), nil, nil)
 		return json.NewEncoder(os.Stdout).Encode(api.OpenAPI())
 	}
 	if len(args) == 1 && args[0] == "healthcheck" {
@@ -91,14 +92,15 @@ func run() error {
 	}
 	sessions, stopCleanup := auth.NewSessions(pool, logger, cfg.SessionLifetime, cfg.SessionIdleTimeout, cfg.SecureCookies)
 	defer stopCleanup()
-	accounts, err := auth.New(generated.New(pool), sessions, logger, cfg.RegistrationEnabled)
+	queries := generated.New(pool)
+	accounts, err := auth.New(queries, sessions, logger, cfg.RegistrationEnabled)
 	if err != nil {
 		return err
 	}
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.Router(pool.Ping, frontendFS(), accounts),
+		Handler:           server.Router(pool.Ping, frontendFS(), accounts, workspace.New(queries, accounts, logger)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

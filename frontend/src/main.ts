@@ -6,7 +6,10 @@ import './style.css'
 
 const router = createRouter({
   history: createWebHistory(),
-  routes: [{ path: '/', component: Home }],
+  routes: [
+    { path: '/', component: Home },
+    { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
+  ],
 })
 
 createApp(RouterView).use(createPinia()).use(router).mount('#app')
