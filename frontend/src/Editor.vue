@@ -7,7 +7,7 @@ import {
   clearTextInCurrentBlockCommand,
   wrapInBlockTypeCommand,
 } from '@milkdown/kit/preset/commonmark'
-import { replaceAll } from '@milkdown/kit/utils'
+import { $remark, replaceAll } from '@milkdown/kit/utils'
 import { callout, markdownDirectives } from './callout'
 import { dndbeyondBlock, dndbeyondBlockView } from './beyondBlock'
 import { youtubeBlock, youtubeBlockView } from './youtubeBlock'
@@ -18,6 +18,23 @@ import { headingLinks, type HeadingLink } from './headingLinks'
 import { savePage, type Folder, type Page } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
+
+type MarkdownImageNode = {
+  type: string
+  title?: string | null
+  children?: MarkdownImageNode[]
+}
+
+const normalizeImageCaptions = $remark('normalizeImageCaptions', () => () => {
+  function visit(node: MarkdownImageNode) {
+    // Crepe's image block requires a string caption, but remark uses null.
+    if ((node.type === 'image' || node.type === 'image-block') && node.title == null) {
+      node.title = ''
+    }
+    node.children?.forEach(visit)
+  }
+  return visit
+})
 
 const props = defineProps<{ page: Page; pageActionBusy?: boolean; folders: { folder: Folder; path: string }[] }>()
 const emit = defineEmits<{
@@ -154,6 +171,17 @@ onMounted(async () => {
     root: root.value,
     defaultValue: props.page.markdown,
     featureConfigs: {
+      [Crepe.Feature.ImageBlock]: {
+        onUpload(file) {
+          // Store the image in the Markdown so it survives a browser reload.
+          return new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result))
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(file)
+          })
+        },
+      },
       [Crepe.Feature.BlockEdit]: {
         buildMenu(builder) {
           builder.getGroup('text').addItem('callout', {
@@ -209,7 +237,8 @@ onMounted(async () => {
     },
   })
   editor.setReadonly(true)
-  editor.editor.use(markdownDirectives).use(callout).use(jellyfinBlock).use(jellyfinBlockView(editing))
+  editor.editor.use(normalizeImageCaptions).use(markdownDirectives).use(callout)
+    .use(jellyfinBlock).use(jellyfinBlockView(editing))
     .use(dndbeyondBlock).use(dndbeyondBlockView(editing))
     .use(encounterBlock).use(encounterBlockView(editing, encounterMonsters))
     .use(youtubeBlock).use(youtubeBlockView(editing))
