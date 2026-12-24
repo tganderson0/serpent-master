@@ -481,10 +481,10 @@ function downloadMarkdown() {
 </script>
 
 <template>
-  <div>
-    <div class="min-w-0">
+  <div class="document-page">
+    <div class="document-page-controls min-w-0">
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <h2 class="min-w-0 flex-1 break-words text-2xl font-semibold tracking-tight">{{ title }}</h2>
+        <h2 class="min-w-0 flex-1 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{{ title }}</h2>
         <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
         <button ref="pageActionsButton" type="button" aria-label="Page actions" aria-haspopup="dialog"
           title="Page actions" class="page-action-icon border border-slate-300 dark:border-slate-600"
@@ -598,10 +598,12 @@ function downloadMarkdown() {
       </dialog>
     </div>
     <div class="min-w-0">
-      <p v-if="dirty && !editing && !busy" class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">Unsaved changes</p>
-      <p v-if="error" class="mt-4 text-red-800 dark:text-red-300" role="alert">{{ error }}</p>
-      <p v-else-if="!ready" class="mt-4 text-slate-600 dark:text-slate-400" role="status">Loading editor…</p>
-      <p class="sr-only" role="status">{{ linkNotice }}</p>
+      <div class="document-page-controls">
+        <p v-if="dirty && !editing && !busy" class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">Unsaved changes</p>
+        <p v-if="error" class="mt-4 text-red-800 dark:text-red-300" role="alert">{{ error }}</p>
+        <p v-else-if="!ready" class="mt-4 text-slate-600 dark:text-slate-400" role="status">Loading editor…</p>
+        <p class="sr-only" role="status">{{ linkNotice }}</p>
+      </div>
       <div ref="root" class="document-editor" :class="{ 'view-tasks-enabled': canToggleViewTasks }"
         @click.capture="toggleViewTask" />
     </div>
@@ -609,6 +611,14 @@ function downloadMarkdown() {
 </template>
 
 <style>
+.document-page {
+  --document-gutter: clamp(1rem, 7vw, 5.5rem);
+}
+
+.document-page-controls {
+  margin-inline: var(--document-gutter);
+}
+
 [data-theme="dark"] .document-editor .milkdown {
   --crepe-color-background: #020617;
   --crepe-color-on-background: #f1f5f9;
@@ -631,7 +641,7 @@ function downloadMarkdown() {
 
 .document-editor .milkdown .ProseMirror {
   min-height: 55vh;
-  padding: 2.5rem clamp(2rem, 7vw, 5.5rem);
+  padding: 1.25rem var(--document-gutter) 2.5rem;
 }
 
 .document-editor.view-tasks-enabled .milkdown .label-wrapper :is(.checked, .unchecked) {
