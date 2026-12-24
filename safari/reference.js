@@ -47,10 +47,14 @@ function readClass(links) {
     return { start: text ? start : body.length, length: text.length }
   }
   function visit(block) {
-    if (block.matches('h1, .content-image, .create-character-button') || !block.getClientRects().length) return
-    if (block.matches('.subitems-list-details, .subitems-list-details-item, hgroup')) {
+    if (block.matches('h1, .content-image, .create-character-button')) return
+    // D&D Beyond wraps compendium tables after the class page loads.
+    if (block.matches('.table-overflow-wrapper, .subitems-list-details, .subitems-list-details-item, hgroup')) {
       for (const child of block.children) visit(child)
-    } else if (block.tagName === 'TABLE') {
+      return
+    }
+    if (!block.getClientRects().length) return
+    if (block.tagName === 'TABLE') {
       const caption = capture(block.caption)
       const rows = Array.from(block.rows).filter(row => row.getClientRects().length).map(row => ({
         head: row.parentElement.tagName === 'THEAD',

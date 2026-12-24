@@ -28,7 +28,7 @@ interface ClassTableCell extends TextRange {
   rowspan: number
 }
 
-type ClassBlock =
+export type ClassBlock =
   | ({ kind: 'heading', level: number } & TextRange)
   | ({ kind: 'paragraph' } & TextRange)
   | { kind: 'list', ordered: boolean, items: TextRange[] }

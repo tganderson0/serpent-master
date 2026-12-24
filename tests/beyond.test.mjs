@@ -87,7 +87,8 @@ test('Barbarian class imports save headings, tables and their links', async () =
   }
   const content = { children: [
     block('Create a character', '.create-character-button'), block('Barbarian Class Details', 'h1'),
-    { ...block('Class traits'), tagName: 'H2' }, block('Hidden feature', '', false), progression, feature,
+    { ...block('Class traits'), tagName: 'H2' }, block('Hidden feature', '', false),
+    { ...block('Flattened progression text', '.table-overflow-wrapper'), children: [progression] }, feature,
   ] }
   const document = {
     querySelector: selector => ({

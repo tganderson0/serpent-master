@@ -142,7 +142,8 @@ function receivePreview(event: Event) {
       Refresh and save the page to copy this artwork locally.
     </p>
     <p v-if="error && !changing" class="text-sm" role="alert">{{ error }}</p>
-    <div v-if="preview && !monster && !changing" class="max-h-[36rem] overflow-auto border-t border-current/20 pt-3 text-sm">
+    <div v-if="preview && !monster && !changing" class="min-w-0 border-t border-current/20 pt-3 text-sm"
+      :class="{ 'max-h-[36rem] overflow-auto': !preview.classBlocks }">
       <img v-if="localArtwork(preview.image)" :src="preview.image" :alt="preview.title"
         class="mx-auto max-h-72 object-contain">
       <dl v-if="preview.fields.length" class="mb-4 grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
