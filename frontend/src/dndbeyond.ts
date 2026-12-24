@@ -28,14 +28,14 @@ interface ClassTableCell extends TextRange {
   rowspan: number
 }
 
-export type ClassBlock =
+export type ReferenceBlock =
   | ({ kind: 'heading', level: number } & TextRange)
   | ({ kind: 'paragraph' } & TextRange)
   | { kind: 'list', ordered: boolean, items: TextRange[] }
   | { kind: 'table', caption: TextRange, rows: { head: boolean, cells: ClassTableCell[] }[] }
 
 export interface BeyondPreview {
-  classBlocks?: ClassBlock[]
+  blocks?: ReferenceBlock[]
   links?: ReferenceLink[]
   title: string
   fields: { label: string, value: string }[]
@@ -47,7 +47,7 @@ export interface BeyondPreview {
   source?: string
 }
 
-function readClassBlocks(value: unknown, bodyLength: number): ClassBlock[] | undefined {
+function readReferenceBlocks(value: unknown, bodyLength: number): ReferenceBlock[] | undefined {
   if (!Array.isArray(value) || !value.length) return
   const range = (value: Partial<TextRange> | null | undefined): TextRange | undefined => {
     const { start, length } = value ?? {}
@@ -56,7 +56,7 @@ function readClassBlocks(value: unknown, bodyLength: number): ClassBlock[] | und
       || start < 0 || length < 0 || start + length > bodyLength) return
     return { start, length }
   }
-  const blocks: ClassBlock[] = []
+  const blocks: ReferenceBlock[] = []
   for (const block of value) {
     switch (block?.kind) {
       case 'heading':
@@ -114,7 +114,7 @@ export function localArtwork(image: unknown): image is string {
 // Only persist display fields, even if an extension sends other page data.
 export function readPreview(value: unknown): BeyondPreview | undefined {
   if (!value || typeof value !== 'object') return
-  const card = value as Partial<BeyondPreview>
+  const card = value as Partial<BeyondPreview> & { classBlocks?: unknown }
   if (typeof card.title !== 'string' || !card.title || typeof card.body !== 'string'
     || !card.body || !Array.isArray(card.fields)) return
   const fields = []
@@ -123,8 +123,8 @@ export function readPreview(value: unknown): BeyondPreview | undefined {
     fields.push({ label: field.label, value: field.value })
   }
   const result: BeyondPreview = { title: card.title, body: card.body, fields }
-  const classBlocks = readClassBlocks(card.classBlocks, card.body.length)
-  if (classBlocks) result.classBlocks = classBlocks
+  const blocks = readReferenceBlocks(card.blocks ?? card.classBlocks, card.body.length)
+  if (blocks) result.blocks = blocks
   if (localArtwork(card.image)) result.image = card.image
   // Retain legacy URLs as metadata only. They are never rendered.
   else if (typeof card.image === 'string' && /^https:\/\/(www|media)\.dndbeyond\.com\/avatars\//.test(card.image)) {

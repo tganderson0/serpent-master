@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ReferenceText from './ReferenceText.vue'
-import type { BeyondPreview, ClassBlock } from './dndbeyond'
+import type { BeyondPreview, ReferenceBlock } from './dndbeyond'
 
-const { card } = defineProps<{ card: BeyondPreview }>()
+const { card, collapsible } = defineProps<{ card: BeyondPreview, collapsible: boolean }>()
 
 const sections = computed(() => {
-  const sections: { title: string, blocks: ClassBlock[] }[] = []
-  let current = { title: 'Overview', blocks: [] as ClassBlock[] }
-  for (const block of card.classBlocks ?? []) {
+  if (!collapsible) return [{ title: '', blocks: card.blocks ?? [] }]
+  const sections: { title: string, blocks: ReferenceBlock[] }[] = []
+  let current = { title: 'Overview', blocks: [] as ReferenceBlock[] }
+  for (const block of card.blocks ?? []) {
     if (block.kind === 'heading' && block.level === 3) {
       if (current.blocks.length) sections.push(current)
       current = { title: text(block), blocks: [] }
@@ -30,10 +31,11 @@ function text({ start, length }: { start: number, length: number }) {
 </script>
 
 <template>
-  <div class="class-reference leading-relaxed">
-    <details v-for="(section, sectionIndex) in sections" :key="sectionIndex" :open="sectionIndex === 0">
-      <summary>{{ section.title }}</summary>
-      <div class="class-section">
+  <div class="formatted-reference leading-relaxed">
+    <component v-for="(section, sectionIndex) in sections" :key="sectionIndex"
+      :is="collapsible ? 'details' : 'div'" :open="collapsible && sectionIndex === 0 ? true : undefined">
+      <summary v-if="collapsible">{{ section.title }}</summary>
+      <div class="reference-section">
         <template v-for="(block, index) in section.blocks" :key="index">
           <component v-if="block.kind === 'heading' || block.kind === 'paragraph'"
             :is="block.kind === 'heading' ? 'h' + block.level : 'p'">
@@ -44,8 +46,8 @@ function text({ start, length }: { start: number, length: number }) {
               <ReferenceText :text="text(item)" :links="card.links" :offset="item.start" />
             </li>
           </component>
-          <div v-else class="class-table" tabindex="0" role="region"
-            :aria-label="text(block.caption) || 'Class table'">
+          <div v-else class="reference-table" tabindex="0" role="region"
+            :aria-label="text(block.caption) || 'Reference table'">
             <table>
               <caption v-if="block.caption.length">
                 <ReferenceText :text="text(block.caption)" :links="card.links" :offset="block.caption.start" />
@@ -62,36 +64,36 @@ function text({ start, length }: { start: number, length: number }) {
           </div>
         </template>
       </div>
-    </details>
+    </component>
   </div>
 </template>
 
 <style scoped>
-.class-reference { min-width: 0; overflow-wrap: anywhere; }
-.class-reference details { border-bottom: 1px solid #8885; }
-.class-reference details:last-child { border-bottom: 0; }
-.class-reference summary { cursor: pointer; padding: 0.65em 0.35em; font-weight: 700; }
-.class-section { padding: 0 0.35em 0.8em; }
-.milkdown .class-reference :is(h4, h5, h6) {
+.formatted-reference { min-width: 0; overflow-wrap: anywhere; }
+.formatted-reference details { border-bottom: 1px solid #8885; }
+.formatted-reference details:last-child { border-bottom: 0; }
+.formatted-reference summary { cursor: pointer; padding: 0.65em 0.35em; font-weight: 700; }
+.reference-section { padding: 0 0.35em 0.8em; }
+.milkdown .formatted-reference :is(h3, h4, h5, h6) {
   margin: 1.1em 0 0.35em;
   font: inherit;
   font-weight: 700;
 }
-.milkdown .class-reference h4 { font-size: 1.15em; }
-.milkdown .class-reference :is(p, ul, ol) { margin: 0.55em 0; }
-.milkdown .class-reference :is(ul, ol) { padding-inline-start: 1.6em; }
-.milkdown .class-reference ul > li { display: list-item; list-style: disc; }
-.milkdown .class-reference ol > li { display: list-item; list-style: decimal; }
-.class-table { max-width: 100%; overflow-x: auto; margin: 1em 0; }
-.class-reference .class-table table { width: 100%; margin: 0; border-collapse: collapse; table-layout: auto; }
-.class-table caption { padding-bottom: 0.4em; text-align: start; font-weight: 700; font-size: 1.15em; }
-.class-reference .class-table :is(th, td) {
+.milkdown .formatted-reference h4 { font-size: 1.15em; }
+.milkdown .formatted-reference :is(p, ul, ol) { margin: 0.55em 0; }
+.milkdown .formatted-reference :is(ul, ol) { padding-inline-start: 1.6em; }
+.milkdown .formatted-reference ul > li { display: list-item; list-style: disc; }
+.milkdown .formatted-reference ol > li { display: list-item; list-style: decimal; }
+.reference-table { max-width: 100%; overflow-x: auto; margin: 1em 0; }
+.formatted-reference .reference-table table { width: 100%; margin: 0; border-collapse: collapse; table-layout: auto; }
+.reference-table caption { padding-bottom: 0.4em; text-align: start; font-weight: 700; font-size: 1.15em; }
+.formatted-reference .reference-table :is(th, td) {
   padding: 0.4em 0.65em;
   border: 1px solid #8885;
   text-align: start;
   vertical-align: top;
   overflow-wrap: normal;
 }
-.class-table thead { background: #8882; }
-.class-table tbody tr:nth-child(even) { background: #8881; }
+.reference-table thead { background: #8882; }
+.reference-table tbody tr:nth-child(even) { background: #8881; }
 </style>

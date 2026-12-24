@@ -36,9 +36,8 @@ function linkedText(element, section, links, offset = 0, title = '') {
   return title && text.startsWith(title + '\n') ? text.slice(title.length + 1) : text
 }
 
-function readClass(links) {
-  const content = document.querySelector('.static-container-details > .content-container')
-  const classBlocks = []
+function readFormattedReference(content, links) {
+  const blocks = []
   let body = ''
   function capture(element, separator = '\n\n') {
     const start = body ? body.length + separator.length : 0
@@ -47,13 +46,14 @@ function readClass(links) {
     return { start: text ? start : body.length, length: text.length }
   }
   function visit(block) {
-    if (block.matches('h1, .content-image, .create-character-button')) return
-    // D&D Beyond wraps compendium tables after the class page loads.
-    if (block.matches('.table-overflow-wrapper, .subitems-list-details, .subitems-list-details-item, hgroup')) {
-      for (const child of block.children) visit(child)
+    if (block.matches('h1, script, style, .content-image, .create-character-button')) return
+    if (!block.getClientRects().length && getComputedStyle(block).display !== 'contents') return
+    // D&D Beyond wraps compendium tables after the page loads.
+    if (block.matches('.table-overflow-wrapper, .subitems-list-details, .subitems-list-details-item, hgroup')
+      || (block.tagName !== 'TABLE' && block.querySelector?.('table'))) {
+      visitChildren(block)
       return
     }
-    if (!block.getClientRects().length) return
     if (block.tagName === 'TABLE') {
       const caption = capture(block.caption)
       const rows = Array.from(block.rows).filter(row => row.getClientRects().length).map(row => ({
@@ -65,22 +65,32 @@ function readClass(links) {
           rowspan: cell.rowSpan,
         })),
       })).filter(row => row.cells.length)
-      if (rows.length) classBlocks.push({ kind: 'table', caption, rows })
+      if (rows.length) blocks.push({ kind: 'table', caption, rows })
     } else if (block.matches('ul, ol')) {
       const items = Array.from(block.children).filter(item => item.getClientRects().length)
         .map(item => capture(item)).filter(item => item.length)
-      if (items.length) classBlocks.push({ kind: 'list', ordered: block.tagName === 'OL', items })
+      if (items.length) blocks.push({ kind: 'list', ordered: block.tagName === 'OL', items })
     } else {
       const range = capture(block)
       if (!range.length) return
       const level = /^H([2-6])$/.exec(block.tagName)
-      classBlocks.push(level
+      blocks.push(level
         ? { kind: 'heading', level: Math.min(6, Number(level[1]) + 1), ...range }
         : { kind: 'paragraph', ...range })
     }
   }
-  for (const block of content?.children || []) visit(block)
-  return { body, classBlocks }
+  function visitChildren(container) {
+    for (const node of container?.childNodes ?? container?.children ?? []) {
+      if (node.nodeType === 3) {
+        const range = capture({ innerText: node.textContent })
+        if (range.length) blocks.push({ kind: 'paragraph', ...range })
+      } else if (node.nodeType === 1 || node.tagName || node.matches) {
+        visit(node)
+      }
+    }
+  }
+  visitChildren(content)
+  return { body, blocks }
 }
 
 function readReference({ kind, id }) {
@@ -103,26 +113,38 @@ function readReference({ kind, id }) {
     return value
   }
   let body = ''
-  let classBlocks
+  let blocks
+  const readDescription = selector => {
+    const content = document.querySelector(selector)
+    if (!content?.querySelector?.('table')) return linkedText(content, 'body', links)
+    const formatted = readFormattedReference(content, links)
+    blocks = formatted.blocks
+    return formatted.body
+  }
   if (kind === 'spells') {
     for (const item of document.querySelectorAll('.ddb-statblock-spell .ddb-statblock-item')) {
       const label = item.querySelector('.ddb-statblock-item-label')?.innerText.trim()
       const value = linkedText(item.querySelector('.ddb-statblock-item-value'), 'field' + fields.length, links)
       if (label && value) fields.push({ label, value })
     }
-    body = read('.more-info-content', 'body')
-    const components = read('.components-blurb', 'body', body ? body.length + 2 : 0)
-    if (components) body = [body, components].filter(Boolean).join('\n\n')
+    body = readDescription('.more-info-content')
+    const start = body ? body.length + 2 : 0
+    const components = read('.components-blurb', 'body', start)
+    if (components) {
+      body = [body, components].filter(Boolean).join('\n\n')
+      blocks?.push({ kind: 'paragraph', start, length: components.length })
+    }
   } else if (kind === 'magic-items') {
     const details = read('.item-details .item-info .details', 'field0')
     if (details) fields.push({ label: 'Item', value: details })
-    body = read('.item-details .more-info-content', 'body')
+    body = readDescription('.item-details .more-info-content')
   } else if (kind === 'monsters') {
     body = linkedText(document.querySelector('.mon-stat-block, .mon-stat-block-2024'), 'body', links, 0, title)
   } else if (kind === 'classes') {
-    const classReference = readClass(links)
-    body = classReference.body
-    classBlocks = classReference.classBlocks
+    const content = document.querySelector('.static-container-details > .content-container')
+    const formatted = readFormattedReference(content, links)
+    body = formatted.body
+    blocks = formatted.blocks
   }
   if (!title || !body) {
     return { error: 'No readable reference found. Check your access or the page layout in the opened tab.' }
@@ -134,7 +156,7 @@ function readReference({ kind, id }) {
     const source = read('.monster-details .monster-source', 'source')
     return { title, fields, body, lore, habitat, treasure, source, links }
   }
-  return { title, fields, body, links, ...(classBlocks?.length && { classBlocks }) }
+  return { title, fields, body, links, ...(blocks?.length && { blocks }) }
 }
 
 // Capture only the reference illustration already accessible in the source tab.

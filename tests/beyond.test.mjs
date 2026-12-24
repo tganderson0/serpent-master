@@ -8,7 +8,7 @@ function script(name, globals, tabs) {
   let listener
   const browser = { tabs, runtime: { onMessage: { addListener(fn) { listener = fn } } } }
   runInNewContext(readFileSync(new URL('../safari/' + name + '.js', import.meta.url), 'utf8'),
-    { browser, URL, setTimeout: fn => fn(), ...globals })
+    { browser, URL, getComputedStyle: () => ({ display: 'block' }), setTimeout: fn => fn(), ...globals })
   return listener
 }
 
@@ -50,13 +50,14 @@ for (const [kind, selector] of [
     const card = await request({ url: origin + pathname + '?x=1#anchor' }, sender)
     assert.equal(card.body, 'Description')
     assert.equal(card.title, 'Example')
+    assert.equal(card.blocks, undefined)
     assert.ok((await read({ kind, id: '999' })).error)
     delete elements[selector]
     assert.ok((await read({ kind, id: '123' })).error)
   })
 }
 
-test('Barbarian class imports save headings, tables and their links', async () => {
+test('class, magic item, and spell imports save wrapped tables and their links', async () => {
   const pathname = '/classes/2190875-barbarian'
   const block = (innerText, selector = '', visible = true) => ({
     innerText, matches: selectors => selectors.split(', ').includes(selector),
@@ -90,11 +91,19 @@ test('Barbarian class imports save headings, tables and their links', async () =
     { ...block('Class traits'), tagName: 'H2' }, block('Hidden feature', '', false),
     { ...block('Flattened progression text', '.table-overflow-wrapper'), children: [progression] }, feature,
   ] }
+  const description = { ...content, querySelector: key => key === 'table' ? progression : null }
   const document = {
     querySelector: selector => ({
       '.page-title': block('Barbarian'),
       '.static-container-details > .content-container': content,
+      '.item-details .more-info-content': description,
+      '.item-details .item-info .details': block('Weapon'),
+      '.more-info-content': description,
+      '.components-blurb': block('A material component'),
     })[selector],
+    querySelectorAll: selector => selector === '.ddb-statblock-spell .ddb-statblock-item' ? [{
+      querySelector: key => key === '.ddb-statblock-item-label' ? block('Range') : block('Touch'),
+    }] : [],
     createTextNode: text => ({ text, remove() { this.text = '' } }),
   }
   const read = script('reference', { location: { pathname }, document })
@@ -111,7 +120,7 @@ test('Barbarian class imports save headings, tables and their links', async () =
   const saved = decodePreview(encodePreview(await request({ url: origin + pathname }, sender)))
   assert.equal(saved.title, 'Barbarian')
   assert.equal(saved.body, 'Class traits\n\nBarbarian Features\nLevel\tClass Features\n1\tExample feature\t2\n\nLevel 1: Example feature\nSee Example rule.')
-  const [heading, table, paragraph] = saved.classBlocks
+  const [heading, table, paragraph] = saved.blocks
   const text = ({ start, length }) => saved.body.slice(start, start + length)
   assert.equal(heading.level, 3)
   assert.equal(text(heading), 'Class traits')
@@ -122,13 +131,28 @@ test('Barbarian class imports save headings, tables and their links', async () =
   assert.equal(table.rows[0].cells[1].colspan, 2)
   assert.equal(table.rows[0].cells[1].header, true)
   assert.equal(paragraph.kind, 'paragraph')
-  const malformed = decodePreview(encodePreview({ ...saved, classBlocks: [{ ...heading, start: saved.body.length }] }))
-  assert.equal(malformed.classBlocks, undefined)
+  const { blocks, ...legacy } = saved
+  assert.deepEqual(decodePreview(encodePreview({ ...legacy, classBlocks: blocks })), saved)
+  const malformed = decodePreview(encodePreview({ ...saved, blocks: [{ ...heading, start: saved.body.length }] }))
+  assert.equal(malformed.blocks, undefined)
   assert.equal(malformed.body, saved.body)
   assert.deepEqual(saved.links, [{
     section: 'body', start: saved.body.indexOf('Example rule'),
     length: anchor.innerText.length, href: anchor.href,
   }])
+  const readItem = script('reference', { location: { pathname: '/magic-items/9228603-executioners-axe' }, document })
+  const item = decodePreview(encodePreview(await readItem({ kind: 'magic-items', id: '9228603' })))
+  assert.deepEqual(item.fields, [{ label: 'Item', value: 'Weapon' }])
+  assert.deepEqual(item.blocks, saved.blocks)
+  assert.deepEqual(item.links, saved.links)
+  const readSpell = script('reference', { location: { pathname: '/spells/123-example' }, document })
+  const spell = decodePreview(encodePreview(await readSpell({ kind: 'spells', id: '123' })))
+  assert.deepEqual(spell.fields, [{ label: 'Range', value: 'Touch' }])
+  assert.equal(spell.body, saved.body + '\n\nA material component')
+  assert.deepEqual(spell.blocks, [...saved.blocks, {
+    kind: 'paragraph', start: saved.body.length + 2, length: 'A material component'.length,
+  }])
+  assert.deepEqual(spell.links, saved.links)
   assert.ok((await read({ kind: 'classes', id: '999' })).error)
   content.children = []
   assert.ok((await read({ kind: 'classes', id: '2190875' })).error)

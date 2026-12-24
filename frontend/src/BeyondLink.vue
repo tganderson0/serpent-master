@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReferenceText from './ReferenceText.vue'
-import ClassReference from './ClassReference.vue'
+import FormattedReference from './FormattedReference.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import MonsterCard from './MonsterCard.vue'
 import { beyondUrl, localArtwork, readPreview, type BeyondPreview } from './dndbeyond'
@@ -34,6 +34,7 @@ function save() {
 const temporary = ref<BeyondPreview>()
 const preview = computed(() => props.snapshot ?? temporary.value)
 let capture = false
+const isClass = computed(() => props.url && new URL(props.url).pathname.startsWith('/classes/'))
 const monster = computed(() => props.url && new URL(props.url).pathname.startsWith('/monsters/') && preview.value)
 let generation = 0
 const loading = ref(false)
@@ -143,7 +144,7 @@ function receivePreview(event: Event) {
     </p>
     <p v-if="error && !changing" class="text-sm" role="alert">{{ error }}</p>
     <div v-if="preview && !monster && !changing" class="min-w-0 border-t border-current/20 pt-3 text-sm"
-      :class="{ 'max-h-[36rem] overflow-auto': !preview.classBlocks }">
+      :class="{ 'max-h-[36rem] overflow-auto': !preview.blocks }">
       <img v-if="localArtwork(preview.image)" :src="preview.image" :alt="preview.title"
         class="mx-auto max-h-72 object-contain">
       <dl v-if="preview.fields.length" class="mb-4 grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
@@ -152,7 +153,7 @@ function receivePreview(event: Event) {
           <dd><ReferenceText :text="field.value" :links="preview.links" :section="'field' + index" /></dd>
         </div>
       </dl>
-      <ClassReference v-if="preview.classBlocks" :card="preview" />
+      <FormattedReference v-if="preview.blocks" :card="preview" :collapsible="Boolean(isClass)" />
       <div v-else class="whitespace-pre-wrap break-words leading-relaxed"><ReferenceText :text="preview.body" :links="preview.links" /></div>
     </div>
   </section>
