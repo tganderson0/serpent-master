@@ -1,0 +1,45 @@
+name: serpentmaster
+
+services:
+  app:
+    build:
+      context: .
+      target: production
+    environment:
+      APP_PORT: "8080"
+      APP_ENV: production
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
+      SESSION_LIFETIME: ${SESSION_LIFETIME:-168h}
+      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-24h}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://serpentmaster@db:5432/serpentmaster?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/serpentmaster", "healthcheck"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 10s
+
+  db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_DB: serpentmaster
+      POSTGRES_USER: serpentmaster
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U serpentmaster -d serpentmaster"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  pgdata:

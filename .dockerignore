@@ -1,0 +1,6 @@
+.git
+.env
+.pnpm-store
+frontend/node_modules
+frontend/dist
+cmd/server/dist

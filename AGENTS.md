@@ -1,0 +1,20 @@
+# Serpentmaster
+
+Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API. PostgreSQL holds accounts and sessions. Vue 3, TypeScript, Vite, Tailwind CSS v4, Vue Router, and Pinia make up the frontend.
+
+## Run and verify
+
+- Use `make dev` to start the `serpentmaster-dev` Compose project. The UI is at `http://localhost:5173` by default and Vite proxies `/api` to Go. Frontend edits reload automatically. Run `make dev-rebuild` for Go changes and rerun `make dev` for Compose environment changes.
+- Use `make prod` for the separate `serpentmaster` project. Its non-root Go image embeds the Vue build. PostgreSQL stays private in both modes. See [README.md](README.md) for Docker, environment setup, and Caddy.
+- Use `make test` for Go tests and Vue type checking. The PostgreSQL integration test runs only when `TEST_DATABASE_URL` points to a dedicated test database. It applies the project's migrations. Use an isolated Compose project for integration work that creates or alters test data.
+- Keep local secrets in `.env` and document new configuration in `.env.example`. Preserve both Compose modes when changing the build or deployment.
+
+## Where to make changes
+
+- `cmd/server` owns configuration, pool setup, migrations, and shutdown. `internal/server` owns routing and the production history fallback. Unknown API paths must return an HTTP error.
+- `internal/auth` implements username/password authentication and PostgreSQL-backed SCS sessions. Use Argon2id for password storage. Account IDs are UUIDs and usernames are case-insensitive. Keep secrets out of validation errors, logs, and JavaScript storage.
+- Update `migrations/` with new Goose migrations and `queries/` with explicit parameterized SQL. Run `make sqlc` to regenerate `internal/database/generated/`.
+- Define API operations in Go, then run `make api-types` to update `openapi.json` and `frontend/src/api.ts`. Keep both generated outputs in sync with the endpoint definitions. The frontend uses same-origin Fetch and the generated types.
+- Public registration is enabled by default in development and opt-in in production. Production uses HTTPS and a Secure, HttpOnly, SameSite=Lax host-only cookie. Use Go's cross-origin protection and do not trust forwarded client addresses unless a trusted proxy policy has been implemented.
+
+Registration, login, logout, and current-user lookup are implemented. Account administration, password changes and resets, and account-wide session revocation are future work. Keep authentication independent of external identity or email services.

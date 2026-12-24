@@ -1,0 +1,35 @@
+services:
+  app:
+    build:
+      target: backend-dev
+    environment:
+      APP_ENV: development
+      REGISTRATION_ENABLED: ${DEV_REGISTRATION_ENABLED:-true}
+    ports: !reset []
+    volumes:
+      - .:/workspace
+      - go-mod:/go/pkg/mod
+      - go-build:/root/.cache/go-build
+    command: ["sh", "-ec", "go build -o /app/serpentmaster ./cmd/server && exec /app/serpentmaster"]
+    healthcheck:
+      start_period: 90s
+
+  frontend:
+    build:
+      context: .
+      target: frontend-dev
+    environment:
+      API_PROXY_TARGET: http://app:8080
+    volumes:
+      - .:/workspace
+      - node-modules:/workspace/frontend/node_modules
+    ports:
+      - "127.0.0.1:${VITE_PORT:-5173}:5173"
+    depends_on:
+      - app
+    command: ["sh", "-ec", "pnpm install --frozen-lockfile && exec pnpm dev"]
+
+volumes:
+  node-modules:
+  go-mod:
+  go-build:

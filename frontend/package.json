@@ -1,0 +1,27 @@
+{
+  "name": "serpentmaster-frontend",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "api:generate": "openapi-typescript ../openapi.json -o src/api.ts"
+  },
+  "dependencies": {
+    "pinia": "3.0.4",
+    "vue": "3.5.26",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.1.18",
+    "@types/node": "24.10.4",
+    "@vitejs/plugin-vue": "6.0.3",
+    "openapi-typescript": "7.10.1",
+    "tailwindcss": "4.1.18",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vue-tsc": "3.2.1"
+  }
+}
