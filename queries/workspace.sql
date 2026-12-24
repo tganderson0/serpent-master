@@ -33,6 +33,18 @@ WHERE owner_id = sqlc.arg(owner_id) AND id = sqlc.arg(id) AND revision = sqlc.ar
   AND NOT workspace_folder_archived(owner_id, sqlc.narg(folder_id))
 RETURNING *;
 
+-- name: RenamePage :one
+UPDATE pages SET title = sqlc.arg(title), revision = revision + 1
+WHERE owner_id = sqlc.arg(owner_id) AND id = sqlc.arg(id) AND revision = sqlc.arg(revision)
+  AND NOT workspace_folder_archived(owner_id, folder_id)
+RETURNING *;
+
+-- name: RenameFolder :one
+UPDATE folders SET name = sqlc.arg(name)
+WHERE owner_id = sqlc.arg(owner_id) AND id = sqlc.arg(id)
+  AND NOT workspace_folder_archived(owner_id, parent_id)
+RETURNING id, parent_id, name, archived, sort_order;
+
 -- name: SetPageArchived :one
 UPDATE pages
 SET archived = sqlc.arg(archived), revision = revision + 1

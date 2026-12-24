@@ -10,9 +10,12 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'home', component: { render: () => h(Home) } },
-    { path: '/profile', name: 'profile', component: Home },
-    { path: '/settings', name: 'settings', component: () => import('./Settings.vue') },
+    { path: '/profile', alias: '/settings', name: 'profile', component: Home },
     { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
+    { path: '/help/markdown', name: 'markdown-help', component: () => import('./EditorHelp.vue'),
+      props: { topic: 'markdown' } },
+    { path: '/help/keyboard-shortcuts', name: 'keyboard-shortcuts-help', component: () => import('./EditorHelp.vue'),
+      props: { topic: 'shortcuts' } },
   ],
 })
 

@@ -67,3 +67,11 @@ export function setFolderArchived(id: string, body: Schemas['SetFolderArchivedIn
 export function deleteFolder(id: string) {
   return request<void>(`/api/v1/folders/${encodeURIComponent(id)}`, 'DELETE')
 }
+
+export function renameFolder(id: string, body: Schemas['RenameFolderInputBody']) {
+  return request<Folder>(`/api/v1/folders/${encodeURIComponent(id)}/name`, 'PUT', body)
+}
+
+export function renamePage(id: string, body: Schemas['RenamePageInputBody']) {
+  return request<Page>(`/api/v1/pages/${encodeURIComponent(id)}/name`, 'PUT', body)
+}

@@ -365,12 +365,28 @@ func TestAuthPostgres(t *testing.T) {
 		activeID := newChildPage("Active notes")
 		archivedID := newChildPage("Archived notes")
 		call(router, "PUT", "/pages/"+archivedID+"/archive", `{"archived":true,"revision":1}`, next, 200)
+		renamePagePath := "/pages/" + archivedID + "/name"
+		renamePageBody := `{"title":"Renamed notes","revision":2}`
+		call(router, "PUT", renamePagePath, renamePageBody, otherCookie, 404)
+		renamedPage := decode(call(router, "PUT", renamePagePath, renamePageBody, next, 200))
+		if renamedPage["title"] != "Renamed notes" || renamedPage["archived"] != true ||
+			renamedPage["folder_id"] != childID || renamedPage["revision"] != float64(3) {
+			t.Fatalf("unexpected renamed page: %v", renamedPage)
+		}
+		call(router, "PUT", renamePagePath, renamePageBody, next, 409)
+		call(router, "PUT", rootPath+"/name", `{"name":"Renamed folder"}`, otherCookie, 404)
 		call(router, "PUT", rootPath+"/archive", `{"archived":true}`, otherCookie, 404)
 		call(router, "DELETE", rootPath, "", otherCookie, 404)
 		archivedFolder := decode(call(router, "PUT", rootPath+"/archive", `{"archived":true}`, next, 200))
 		if archivedFolder["archived"] != true {
 			t.Fatalf("unexpected archived folder: %v", archivedFolder)
 		}
+		renamedFolder := decode(call(router, "PUT", rootPath+"/name", `{"name":"Renamed folder"}`, next, 200))
+		if renamedFolder["name"] != "Renamed folder" || renamedFolder["archived"] != true {
+			t.Fatalf("unexpected renamed folder: %v", renamedFolder)
+		}
+		call(router, "PUT", "/folders/"+childID+"/name", `{"name":"Hidden child"}`, next, 404)
+		call(router, "PUT", renamePagePath, `{"title":"Hidden page","revision":3}`, next, 404)
 		folderArchiveIndex := call(router, "GET", "/workspace", "", next, 200).Body.String()
 		for _, hiddenID := range []string{childID, activeID, archivedID} {
 			if strings.Contains(folderArchiveIndex, hiddenID) {

@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@codemirror/language':
+        specifier: 6.13.1
+        version: 6.13.1
+      '@codemirror/language-data':
+        specifier: 6.5.2
+        version: 6.5.2
       '@jsquash/webp':
         specifier: ^1.5.0
         version: 1.5.0

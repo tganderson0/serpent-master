@@ -10,6 +10,8 @@
     "api:generate": "openapi-typescript ../openapi.json -o src/api.ts"
   },
   "dependencies": {
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
     "@jsquash/webp": "^1.5.0",
     "@milkdown/crepe": "7.19.0",
     "@milkdown/kit": "7.19.0",

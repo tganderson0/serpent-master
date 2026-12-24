@@ -6,7 +6,7 @@ import Editor from './Editor.vue'
 import type { HeadingLink } from './headingLinks'
 import {
   createFolder, createPage, deleteFolder, deletePage, loadPage, loadWorkspace, reorderWorkspace,
-  setFolderArchived, setPageArchived, WorkspaceError,
+  renameFolder, renamePage, setFolderArchived, setPageArchived, WorkspaceError,
   type Folder, type Page, type PageSummary,
 } from './workspaceApi'
 
@@ -16,8 +16,22 @@ const folders = ref<Folder[]>([])
 const pages = ref<PageSummary[]>([])
 const archivedPages = ref<PageSummary[]>([])
 const archiveOpen = ref(false)
-const folderActions = ref<HTMLDialogElement>()
-const actionFolder = ref<Folder | null>(null)
+type ItemAction = 'archive' | 'restore' | 'delete'
+type ContextTarget =
+  | { kind: 'root' }
+  | { kind: 'folder'; folder: Folder }
+  | { kind: 'page'; id: string; archived: boolean; label: string }
+
+const renameDialog = ref<HTMLDialogElement>()
+const renameInput = ref<HTMLInputElement>()
+const renameTarget = ref<Exclude<ContextTarget, { kind: 'root' }>>()
+const renameName = ref('')
+const renameError = ref('')
+const contextMenu = ref<HTMLElement>()
+const contextTarget = ref<ContextTarget>()
+let contextTrigger: HTMLElement | undefined
+const deleteDialog = ref<HTMLDialogElement>()
+const deleteTarget = ref<{ kind: 'folder'; folder: Folder } | { kind: 'page'; page: Page } | null>(null)
 const archivedFolders = computed(() => folders.value.filter((folder) => folder.archived))
 const pageActionBusy = ref(false)
 const pageActionError = ref('')
@@ -134,6 +148,7 @@ const activeHeading = ref<string | null>(null)
 const outlineContents = ref<HTMLElement>()
 const activeFolder = ref<string | null>(null)
 const currentPage = ref<Page | null>(null)
+const pageEditor = ref<InstanceType<typeof Editor>>()
 const initiallyEditing = ref(false)
 let newlyCreatedPageId: string | undefined
 const loading = ref(true)
@@ -267,7 +282,9 @@ async function openSearchResult(item = selectedSearchResult.value) {
   archiveOpen.value = item.archived
   if (item.archived) {
     const folder = folders.value.find(folder => folder.id === item.id)
-    if (folder) openFolderActions(folder)
+    await nextTick()
+    const trigger = document.getElementById(`workspace-archived-folder-${item.id}`)
+    if (folder && trigger) void showContextMenu({ kind: 'folder', folder }, trigger)
   } else {
     createMenuOpen.value = false
     selectFolder(item.id)
@@ -289,6 +306,14 @@ const navigationRows = computed(() => {
 })
 
 const createDestination = computed(() => folders.value.find(folder => folder.id === activeFolder.value)?.name ?? 'Workspace')
+
+const defaultTabTitle = document.title
+watch(() => currentPage.value?.title ?? createDestination.value, (title) => {
+  document.title = `${title} · ${defaultTabTitle}`
+}, { immediate: true })
+onScopeDispose(() => {
+  document.title = defaultTabTitle
+})
 
 function revealFolder(id: string | null) {
   while (id) {
@@ -479,6 +504,8 @@ async function dropItem(event: DragEvent, target: DropTarget) {
 const workspaceRequest = new AbortController()
 onMounted(async () => {
   window.addEventListener('keydown', searchShortcut, true)
+  window.addEventListener('resize', dismissContextMenu)
+  window.addEventListener('pointerdown', dismissContextMenu, true)
   try {
     const workspace = await loadWorkspace(workspaceRequest.signal)
     applyWorkspace(workspace)
@@ -492,9 +519,13 @@ onMounted(async () => {
 })
 onScopeDispose(() => {
   window.removeEventListener('keydown', searchShortcut, true)
+  window.removeEventListener('resize', dismissContextMenu)
+  window.removeEventListener('pointerdown', dismissContextMenu, true)
   cancelFolderExpansion()
   workspaceRequest.abort()
 })
+
+watch([pageId, archiveOpen, navigatorOpen], () => dismissContextMenu())
 
 watch(pageId, () => {
   pageActionError.value = ''
@@ -608,9 +639,167 @@ function updatePage(page: Page) {
   selectFolder(page.folder_id)
 }
 
-function openFolderActions(folder: Folder) {
-  actionFolder.value = folder
-  folderActions.value?.showModal()
+const contextArchived = computed(() => {
+  const target = contextTarget.value
+  if (target?.kind === 'page') return target.archived
+  return target?.kind === 'folder' && target.folder.archived
+})
+const contextLabel = computed(() => {
+  const target = contextTarget.value
+  if (target?.kind === 'folder') return target.folder.name
+  return target?.kind === 'page' ? target.label : 'Workspace'
+})
+
+function closeContextMenu(restoreFocus = false) {
+  contextMenu.value?.hidePopover()
+  contextTarget.value = undefined
+  if (restoreFocus) contextTrigger?.focus({ preventScroll: true })
+  contextTrigger = undefined
+}
+
+function dismissContextMenu(event?: Event) {
+  if (event?.target instanceof Node && contextMenu.value?.contains(event.target)) return
+  closeContextMenu()
+}
+
+async function showContextMenu(target: ContextTarget, trigger: HTMLElement, point?: MouseEvent) {
+  if (busy.value || pageActionBusy.value || reordering.value) return
+  contextTarget.value = target
+  contextTrigger = trigger
+  createMenuOpen.value = false
+  await nextTick()
+  const menu = contextMenu.value
+  if (!menu || contextTrigger !== trigger || !contextTarget.value) return
+  const anchor = trigger.getBoundingClientRect()
+  const left = point?.clientX ?? anchor.left
+  const top = point?.clientY ?? anchor.bottom
+  menu.style.left = left + 'px'
+  menu.style.top = top + 'px'
+  menu.showPopover()
+  const { width, height } = menu.getBoundingClientRect()
+  menu.style.left = Math.max(8, Math.min(left, document.documentElement.clientWidth - width - 8)) + 'px'
+  menu.style.top = Math.max(8, Math.min(top, document.documentElement.clientHeight - height - 8)) + 'px'
+  menu.querySelector('button')?.focus({ preventScroll: true })
+}
+
+function openContextMenu(event: MouseEvent | KeyboardEvent, target: ContextTarget) {
+  if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+  event.preventDefault()
+  event.stopPropagation()
+  const row = event.currentTarget as HTMLElement
+  const trigger = event.target instanceof HTMLElement && event.target.closest<HTMLElement>('button, a')
+  void showContextMenu(target, trigger || row.querySelector('button, a') || row,
+    event instanceof MouseEvent && (event.clientX || event.clientY) ? event : undefined)
+}
+
+function contextMenuKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeContextMenu(true)
+    return
+  }
+  if (event.key === 'Tab') {
+    closeContextMenu(true)
+    return
+  }
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  const items = Array.from(contextMenu.value?.querySelectorAll('button') ?? [])
+  if (!items.length) return
+  event.preventDefault()
+  const index = items.findIndex(item => item === document.activeElement)
+  if (event.key === 'Home') items[0]?.focus()
+  else if (event.key === 'End') items.at(-1)?.focus()
+  else {
+    const direction = event.key === 'ArrowUp' ? -1 : 1
+    items[(index + direction + items.length) % items.length]?.focus()
+  }
+}
+
+function contextCreate(kind: 'folder' | 'page') {
+  const target = contextTarget.value
+  closeContextMenu(true)
+  selectFolder(target?.kind === 'folder' ? target.folder.id : null)
+  void openCreate(kind)
+}
+
+function contextOpenPage() {
+  const target = contextTarget.value
+  closeContextMenu(true)
+  if (target?.kind === 'page') void router.push({ name: 'workspace', params: { pageId: target.id } })
+}
+
+async function openRenameDialog() {
+  const target = contextTarget.value
+  closeContextMenu(true)
+  if (!target || target.kind === 'root' || busy.value || pageActionBusy.value || reordering.value) return
+  if (target.kind === 'page' && target.id === pageId.value && pageEditor.value && !pageEditor.value.canRenamePage()) {
+    pageActionError.value = 'Save your changes before renaming this page.'
+    return
+  }
+  pageActionError.value = ''
+  pageActionNotice.value = ''
+  renameTarget.value = target
+  renameName.value = target.kind === 'folder' ? target.folder.name : target.label
+  renameError.value = ''
+  await nextTick()
+  renameDialog.value?.showModal()
+  renameInput.value?.select()
+}
+
+async function submitRename() {
+  const target = renameTarget.value
+  const value = renameName.value.trim()
+  if (!target || !value || busy.value || pageActionBusy.value || reordering.value) return
+  if (value === (target.kind === 'folder' ? target.folder.name : target.label)) {
+    renameDialog.value?.close()
+    return
+  }
+
+  pageActionBusy.value = true
+  renameError.value = ''
+  try {
+    if (target.kind === 'folder') {
+      const renamed = await renameFolder(target.folder.id, { name: value })
+      folders.value = folders.value.map(folder => folder.id === renamed.id ? renamed : folder)
+      pageActionNotice.value = 'Folder renamed.'
+    } else {
+      const page = currentPage.value?.id === target.id ? currentPage.value : await loadPage(target.id, workspaceRequest.signal)
+      const renamed = await renamePage(target.id, { title: value, revision: page.revision })
+      upsertPage(renamed)
+      if (currentPage.value?.id === renamed.id) currentPage.value = renamed
+      pageActionNotice.value = 'Page renamed.'
+    }
+    renameDialog.value?.close()
+  } catch (cause) {
+    renameError.value = cause instanceof Error ? cause.message : 'Could not rename the item.'
+  } finally {
+    pageActionBusy.value = false
+  }
+}
+
+async function contextItemAction(action: ItemAction) {
+  const target = contextTarget.value
+  closeContextMenu(true)
+  if (!target || busy.value || pageActionBusy.value || reordering.value) return
+  if (target.kind === 'folder') {
+    await changeFolder(action, target.folder)
+  } else if (target.kind === 'page') {
+    pageActionBusy.value = true
+    pageActionError.value = ''
+    pageActionNotice.value = ''
+    let page: Page
+    try {
+      page = currentPage.value?.id === target.id ? currentPage.value : await loadPage(target.id, workspaceRequest.signal)
+    } catch (cause) {
+      if (!workspaceRequest.signal.aborted) {
+        pageActionError.value = cause instanceof Error ? cause.message : 'Could not load the page.'
+      }
+      return
+    } finally {
+      pageActionBusy.value = false
+    }
+    await changePage(action, page)
+  }
 }
 
 function insideFolder(folderId: string | null, ancestorId: string) {
@@ -621,13 +810,25 @@ function insideFolder(folderId: string | null, ancestorId: string) {
   return false
 }
 
-async function changeFolder(action: 'archive' | 'restore' | 'delete') {
-  const folder = actionFolder.value
-  if (!folder || busy.value || reordering.value || pageActionBusy.value) return
-  folderActions.value?.close()
-  if (action === 'delete' && !window.confirm(
-    `Permanently delete “${folder.name}” and all its subfolders and pages? This cannot be undone.`,
-  )) return
+async function openDeleteDialog(target: NonNullable<typeof deleteTarget.value>) {
+  deleteTarget.value = target
+  await nextTick()
+  deleteDialog.value?.showModal()
+}
+
+function confirmDelete() {
+  const target = deleteTarget.value
+  deleteDialog.value?.close()
+  if (target?.kind === 'folder') void changeFolder('delete', target.folder, true)
+  if (target?.kind === 'page') void changePage('delete', target.page, true)
+}
+
+async function changeFolder(action: ItemAction, folder: Folder, confirmed = false) {
+  if (busy.value || reordering.value || pageActionBusy.value) return
+  if (action === 'delete' && !confirmed) {
+    await openDeleteDialog({ kind: 'folder', folder })
+    return
+  }
 
   busy.value = true
   pageActionError.value = ''
@@ -661,10 +862,16 @@ async function changeFolder(action: 'archive' | 'restore' | 'delete') {
   }
 }
 
-async function changePage(action: 'archive' | 'restore' | 'delete') {
-  const page = currentPage.value
+async function changePage(action: ItemAction, page = currentPage.value, confirmed = false) {
   if (!page || pageActionBusy.value || busy.value || reordering.value) return
-  if (action === 'delete' && !window.confirm(`Permanently delete “${page.title}”? This cannot be undone.`)) return
+  if (page.id === pageId.value && pageEditor.value && !pageEditor.value.canChangePageStatus()) {
+    pageActionError.value = 'Save your changes and return to View mode before archiving or deleting this page.'
+    return
+  }
+  if (action === 'delete' && !confirmed) {
+    await openDeleteDialog({ kind: 'page', page })
+    return
+  }
 
   pageActionBusy.value = true
   pageActionError.value = ''
@@ -689,9 +896,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
       await router.replace({ name: 'workspace', params: { pageId: '' } })
     }
   } catch (cause) {
-    if (pageId.value === page.id) {
-      pageActionError.value = cause instanceof Error ? cause.message : 'Could not change the page.'
-    }
+    pageActionError.value = cause instanceof Error ? cause.message : 'Could not change the page.'
   } finally {
     pageActionBusy.value = false
   }
@@ -699,7 +904,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
 </script>
 
 <template>
-  <main class="mx-auto max-w-[90rem] px-4 py-6 sm:px-8">
+  <main class="w-full px-4 py-6">
     <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
       <div class="flex flex-wrap items-center gap-3">
         <button v-if="!loading && !workspaceError" type="button"
@@ -726,17 +931,24 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
             <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
           </svg>
         </button>
-        <RouterLink v-if="!loading && !signedOut" :to="{ name: 'settings' }"
-          aria-label="Settings" data-tooltip="Settings"
+        <RouterLink v-if="!loading && !signedOut" :to="{ name: 'profile' }"
+          aria-label="Profile and settings" data-tooltip="Profile and settings"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">
-            <path d="M10 3h4l.6 2.5 1.5.9 2.5-.8 2 3.4-1.9 1.8v2.4l1.9 1.8-2 3.4-2.5-.8-1.5.9L14 21h-4l-.6-2.5-1.5-.9-2.5.8-2-3.4 1.9-1.8v-2.4L3.4 9l2-3.4 2.5.8 1.5-.9L10 3Z" />
-            <circle cx="12" cy="12" r="3" />
+            <circle cx="12" cy="8" r="3.5" />
+            <path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1" />
           </svg>
         </RouterLink>
-        <RouterLink v-if="!loading && !signedOut" :to="{ name: 'profile' }"
-          class="rounded-md px-2 py-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800">Profile</RouterLink>
+        <RouterLink :to="{ name: 'markdown-help' }" target="_blank" rel="noopener"
+          aria-label="Editor help (opens in a new tab)" data-tooltip="Editor help (opens in a new tab)"
+          class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" class="size-5">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.5 9a2.5 2.5 0 1 1 4.4 1.6c-1 1.1-1.9 1.3-1.9 2.9M12 17h.01" />
+          </svg>
+        </RouterLink>
         <ThemeToggle />
         <button v-if="currentPage" type="button"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -765,13 +977,28 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <div class="min-h-0 min-w-0 overflow-hidden">
           <aside class="space-y-5 rounded-xl bg-slate-50 dark:bg-slate-900 p-4" aria-label="Workspace navigation">
             <template v-if="archiveOpen">
+              <div class="border-b border-slate-200 pb-3 dark:border-slate-800">
+                <button type="button" class="workspace-item text-sm"
+                  :disabled="busy" @click="archiveOpen = false; creating = null">
+                  <span class="flex items-center gap-2">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                      stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
+                      <path d="M19 12H5m7-7-7 7 7 7" />
+                    </svg>
+                    Back to workspace
+                  </span>
+                </button>
+              </div>
               <nav aria-label="Archived folders">
                 <h2 class="text-sm font-semibold">Archived folders</h2>
                 <p v-if="archivedFolders.length === 0" class="mt-2 text-sm text-slate-600 dark:text-slate-400">No archived folders.</p>
                 <ul v-else class="mt-2 max-h-64 overflow-auto text-sm">
-                  <li v-for="folder in archivedFolders" :key="folder.id">
+                  <li v-for="folder in archivedFolders" :key="folder.id"
+                    @contextmenu="openContextMenu($event, { kind: 'folder', folder })"
+                    @keydown="openContextMenu($event, { kind: 'folder', folder })">
                     <button type="button" class="workspace-item" :disabled="busy || pageActionBusy"
-                      @click="openFolderActions(folder)">{{ folder.name }}</button>
+                      :id="`workspace-archived-folder-${folder.id}`" aria-haspopup="menu"
+                      @click="showContextMenu({ kind: 'folder', folder }, $event.currentTarget as HTMLElement)">{{ folder.name }}</button>
                   </li>
                 </ul>
               </nav>
@@ -779,7 +1006,9 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                 <h2 class="text-sm font-semibold">Archived pages</h2>
                 <p v-if="archivedPages.length === 0" class="text-sm text-slate-600 dark:text-slate-400">No archived pages.</p>
                 <ul v-else class="max-h-64 overflow-auto text-sm">
-                  <li v-for="page in [...archivedPages].sort((a, b) => a.title.localeCompare(b.title))" :key="page.id">
+                  <li v-for="page in [...archivedPages].sort((a, b) => a.title.localeCompare(b.title))" :key="page.id"
+                    @contextmenu="openContextMenu($event, { kind: 'page', id: page.id, label: page.title, archived: true })"
+                    @keydown="openContextMenu($event, { kind: 'page', id: page.id, label: page.title, archived: true })">
                     <RouterLink :to="{ name: 'workspace', params: { pageId: page.id } }" class="workspace-item">
                       {{ page.title }}
                     </RouterLink>
@@ -795,8 +1024,10 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                     text-slate-600 hover:bg-slate-200 aria-pressed:bg-slate-200 aria-pressed:text-slate-950
                     dark:text-slate-300 dark:hover:bg-slate-700 dark:aria-pressed:bg-slate-700 dark:aria-pressed:text-slate-100"
                   :class="dropClass(null)" :aria-pressed="activeFolder === null"
-                  aria-label="Workspace top level" data-tooltip="Workspace top level"
+                  aria-label="Workspace top level"
                   @click="selectFolder(null); createMenuOpen = false"
+                  @contextmenu="openContextMenu($event, { kind: 'root' })"
+                  @keydown="openContextMenu($event, { kind: 'root' })"
                   @dragover="dragOver($event, { kind: 'folder', id: null, parent: null })"
                   @dragleave="dragLeave($event, null)"
                   @drop="dropItem($event, { kind: 'folder', id: null, parent: null })">
@@ -845,12 +1076,14 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                     }]"
                     :style="{ paddingInlineStart: `${Math.min(row.depth, 5) * 0.65}rem` }"
                     :draggable="canReorder()"
+                    @contextmenu="openContextMenu($event, row.kind === 'folder' ? row : { kind: 'page', id: row.id, label: row.label, archived: false })"
+                    @keydown="openContextMenu($event, row.kind === 'folder' ? row : { kind: 'page', id: row.id, label: row.label, archived: false })"
                     @dragstart="startDrag($event, row, row.label)" @dragend="clearDrag"
                     @dragover="dragOver($event, row)" @dragleave="dragLeave($event, row.id)" @drop="dropItem($event, row)">
                     <template v-if="row.kind === 'folder'">
                       <button type="button" class="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1.5 text-left
                         hover:bg-slate-200 dark:hover:bg-slate-700"
-                        :aria-expanded="expandedFolders.has(row.id)" :data-tooltip="row.label" :disabled="busy"
+                        :aria-expanded="expandedFolders.has(row.id)" :disabled="busy"
                         @click="toggleFolder(row.id); createMenuOpen = false">
                         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
                           stroke-linecap="round" stroke-linejoin="round" class="size-3 shrink-0 text-slate-500 dark:text-slate-400"
@@ -861,16 +1094,16 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                         </svg>
                         <span class="truncate">{{ row.label }}</span>
                       </button>
-                      <button type="button" aria-haspopup="dialog" :aria-label="`Actions for ${row.label}`" data-tooltip="Folder actions"
+                      <button type="button" aria-haspopup="menu" :aria-label="`Actions for ${row.label}`" data-tooltip="Folder actions"
                         class="grid w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-600"
-                        :disabled="busy || pageActionBusy || reordering" @click="openFolderActions(row.folder)">
+                        :disabled="busy || pageActionBusy || reordering" @click="showContextMenu(row, $event.currentTarget as HTMLElement)">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-4">
                           <circle cx="5" cy="12" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="19" cy="12" r="1.75" />
                         </svg>
                       </button>
                     </template>
                     <RouterLink v-else :to="{ name: 'workspace', params: { pageId: row.id } }"
-                      class="workspace-tree-page" :data-tooltip="row.label" :draggable="false">
+                      class="workspace-tree-page" :draggable="false">
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
                         stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
                         <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" />
@@ -880,13 +1113,19 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                   </li>
                 </ul>
               </nav>
+              <div class="border-t border-slate-200 pt-3 dark:border-slate-800">
+                <button type="button" class="workspace-item text-sm"
+                  :disabled="busy" @click="archiveOpen = true; creating = null">
+                  <span class="flex items-center gap-2">
+                    Archive
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                      stroke-linecap="round" stroke-linejoin="round" class="ml-auto size-4 shrink-0">
+                      <path d="M5 12h14m-7-7 7 7-7 7" />
+                    </svg>
+                  </span>
+                </button>
+              </div>
             </template>
-            <div class="border-t border-slate-200 pt-3 dark:border-slate-800">
-              <button type="button" class="workspace-item text-sm"
-                :disabled="busy" @click="archiveOpen = !archiveOpen; creating = null">
-                {{ archiveOpen ? 'Back to workspace' : 'Archive' }}
-              </button>
-            </div>
           </aside>
         </div>
         <div v-if="navigatorOpen" class="sidebar-divider" role="separator" tabindex="0"
@@ -929,7 +1168,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <p v-if="pageActionError" class="mb-3 text-sm text-red-800 dark:text-red-300" role="alert">{{ pageActionError }}</p>
         <p v-if="loadingPage" class="p-4 text-slate-600 dark:text-slate-400" role="status">Opening page…</p>
         <p v-else-if="pageError" class="p-4 text-red-800 dark:text-red-300" role="alert">{{ pageError }}</p>
-        <Editor v-else-if="currentPage" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
+        <Editor v-else-if="currentPage" ref="pageEditor" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
           :folders="folderRows" :pages="pages" :initially-editing="initiallyEditing" :page-action-busy="pageActionBusy || busy || reordering" :moving-page="reordering"
           @headings="headings = $event" @active-heading="activeHeading = $event"
           @saved="updatePage" @page-action="changePage" />
@@ -970,25 +1209,71 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         No matching folders or pages.
       </p>
     </dialog>
-    <dialog ref="folderActions" aria-labelledby="folder-actions-title" @click.self="folderActions?.close()"
-      class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-      <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-        <div class="min-w-0">
-          <h2 id="folder-actions-title" class="text-lg font-semibold">Folder actions</h2>
-          <p class="truncate text-sm text-slate-600 dark:text-slate-400">{{ actionFolder?.name }}</p>
-        </div>
-        <form method="dialog">
-          <button type="submit" class="workspace-button text-sm" autofocus>Close</button>
-        </form>
-      </div>
-      <div class="grid gap-1 p-2.5 text-sm">
-        <button type="button" class="workspace-item" @click="changeFolder(actionFolder?.archived ? 'restore' : 'archive')">
-          {{ actionFolder?.archived ? 'Restore folder' : 'Archive folder' }}
+    <div ref="contextMenu" popover="manual" role="menu" :aria-label="`Actions for ${contextLabel}`"
+      class="fixed inset-auto m-0 max-h-[calc(100dvh-1rem)] w-max min-w-40 max-w-[calc(100vw-1rem)] overflow-auto rounded-lg border border-slate-200 bg-white p-1 text-sm text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      @keydown="contextMenuKey" @contextmenu.prevent>
+      <template v-if="contextTarget?.kind === 'page'">
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextOpenPage">Open page</button>
+      </template>
+      <template v-if="contextTarget?.kind === 'root' || (contextTarget?.kind === 'folder' && !contextArchived)">
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('page')">New page</button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('folder')">New folder</button>
+      </template>
+      <template v-if="contextTarget && contextTarget.kind !== 'root'">
+        <div v-if="!contextArchived || contextTarget.kind === 'page'" role="separator"
+          class="my-1 border-t border-slate-200 dark:border-slate-800"></div>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="openRenameDialog">
+          Rename {{ contextTarget.kind }}
         </button>
-        <div class="mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
-          <button type="button" class="workspace-item text-red-800 dark:text-red-300" @click="changeFolder('delete')">
-            Delete folder
-          </button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item"
+          @click="contextItemAction(contextArchived ? 'restore' : 'archive')">
+          {{ contextArchived ? 'Restore' : 'Archive' }} {{ contextTarget.kind }}
+        </button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item text-red-800 dark:text-red-300"
+          @click="contextItemAction('delete')">Delete {{ contextTarget.kind }}</button>
+      </template>
+    </div>
+    <dialog ref="renameDialog" aria-labelledby="rename-title"
+      @cancel="pageActionBusy && $event.preventDefault()" @close="renameTarget = undefined"
+      class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      <form v-if="renameTarget" class="space-y-4 p-5" @submit.prevent="submitRename">
+        <h2 id="rename-title" class="text-lg font-semibold">Rename {{ renameTarget.kind }}</h2>
+        <div class="space-y-1 text-sm">
+          <label for="workspace-rename" class="block font-medium">{{ renameTarget.kind === 'page' ? 'Page title' : 'Folder name' }}</label>
+          <input id="workspace-rename" ref="renameInput" v-model="renameName" required maxlength="120" autofocus
+            :disabled="pageActionBusy"
+            class="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 dark:border-slate-600 dark:bg-slate-950">
+        </div>
+        <p v-if="renameError" class="text-sm text-red-800 dark:text-red-300" role="alert">{{ renameError }}</p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="workspace-button text-sm" :disabled="pageActionBusy"
+            @click="renameDialog?.close()">Cancel</button>
+          <button type="submit" class="workspace-button bg-slate-900 text-sm text-white dark:bg-slate-200 dark:text-slate-950"
+            :disabled="pageActionBusy || !renameName.trim()">{{ pageActionBusy ? 'Renaming…' : 'Rename' }}</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog ref="deleteDialog" aria-labelledby="delete-title" aria-describedby="delete-description"
+      @close="deleteTarget = null"
+      class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      <div v-if="deleteTarget" class="p-5">
+        <h2 id="delete-title" class="text-lg font-semibold">
+          Delete {{ deleteTarget.kind }}?
+        </h2>
+        <p id="delete-description" class="mt-2 wrap-anywhere text-sm text-slate-600 dark:text-slate-400">
+          <template v-if="deleteTarget.kind === 'folder'">
+            “{{ deleteTarget.folder.name }}” and all its subfolders and pages will be permanently deleted.
+          </template>
+          <template v-else>
+            “{{ deleteTarget.page.title }}” will be permanently deleted.
+          </template>
+          This cannot be undone.
+        </p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" class="workspace-button text-sm" autofocus @click="deleteDialog?.close()">Cancel</button>
+          <button type="button"
+            class="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800"
+            @click="confirmDelete">Delete {{ deleteTarget.kind }}</button>
         </div>
       </div>
     </dialog>

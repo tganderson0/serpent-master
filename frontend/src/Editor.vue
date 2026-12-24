@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
 import { Crepe } from '@milkdown/crepe'
 import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
@@ -14,16 +16,29 @@ import {
 } from '@milkdown/kit/preset/commonmark'
 import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
-import { callout, markdownDirectives } from './callout'
+import { callout, calloutVariants, calloutView, markdownDirectives } from './callout'
 import { dndbeyondBlock, dndbeyondBlockView } from './beyondBlock'
 import { youtubeBlock, youtubeBlockView } from './youtubeBlock'
 import { jellyfinBlock, jellyfinBlockView } from './jellyfinBlock'
 import { encounterBlock, encounterBlockView } from './encounterBlock'
 import type { EncounterMonster } from './encounter'
 import { headingLinks, type HeadingLink } from './headingLinks'
+import { useEditorSettings } from './stores/editorSettings'
 import { savePage, type Folder, type Page, type PageSummary } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
+
+// An empty parser also clears highlighting when switching from another language.
+const plainText = LanguageDescription.of({
+  name: 'Text',
+  alias: ['plain text', 'plaintext', 'txt'],
+  support: new LanguageSupport(StreamLanguage.define({
+    token(stream) {
+      stream.skipToEnd()
+      return null
+    },
+  })),
+})
 
 type MarkdownImageNode = {
   type: string
@@ -70,6 +85,7 @@ const emit = defineEmits<{
 }>()
 const route = useRoute()
 const router = useRouter()
+const editorSettings = useEditorSettings()
 const linkNotice = ref('')
 const pageLinkDialog = ref<HTMLDialogElement>()
 const pageLinkQuery = ref('')
@@ -92,12 +108,16 @@ const root = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
 const pageActionsButton = ref<HTMLButtonElement>()
 const pageActionsDialog = ref<HTMLDialogElement>()
+const unsavedChangesDialog = ref<HTMLDialogElement>()
+const pendingNavigation = shallowRef<Promise<boolean>>()
+let resolveNavigation: ((leave: boolean) => void) | undefined
 const ready = ref(false)
 const editing = ref(false)
 const publishing = ref(false)
 const saveNotice = ref('')
 let saveNoticeTimer: number | undefined
 const error = ref('')
+const saveFailed = ref(false)
 let editor: Crepe | undefined
 let initialization: Promise<unknown> | undefined
 let headingFrame: number | undefined
@@ -109,10 +129,29 @@ const dirty = computed(() =>
   (folderId.value || null) !== baseline.value.folder_id ||
   markdown.value.trimEnd() !== baseline.value.markdown.trimEnd(),
 )
-const canSaveEdits = computed(() =>
-  editing.value && ready.value && dirty.value && !busy.value && !opening.value &&
-  !props.movingPage && title.value.trim().length > 0,
+const canWritePage = computed(() =>
+  ready.value && !props.page.archived && !props.pageActionBusy && !busy.value && !opening.value &&
+  !props.movingPage && !pendingNavigation.value && title.value.trim().length > 0,
 )
+const canSaveEdits = computed(() => editing.value && canWritePage.value && dirty.value)
+const canPublish = computed(() => editing.value && canWritePage.value)
+const canAutosave = computed(() => editorSettings.autosave && canWritePage.value && dirty.value && !saveFailed.value)
+
+watch([title, folderId, markdown], () => { saveFailed.value = false })
+watch([canAutosave, title, folderId, markdown], ([enabled], _previous, onCleanup) => {
+  if (!enabled) return
+  const timer = window.setTimeout(() => {
+    if (!canAutosave.value || !editor) return
+    const currentMarkdown = editor.getMarkdown()
+    // Milkdown reports document changes asynchronously.
+    if (currentMarkdown !== markdown.value) {
+      markdown.value = currentMarkdown
+      return
+    }
+    void save(currentMarkdown)
+  }, 1500)
+  onCleanup(() => window.clearTimeout(timer))
+})
 const canToggleViewTasks = computed(() =>
   ready.value && !editing.value && !props.page.archived && !props.pageActionBusy &&
   !props.movingPage && !busy.value && !opening.value && !dirty.value,
@@ -120,9 +159,11 @@ const canToggleViewTasks = computed(() =>
 
 watch(() => props.page, (page) => {
   const previous = baseline.value
-  if (page.revision !== previous.revision + 1 || page.folder_id === previous.folder_id) return
+  if (page.revision !== previous.revision + 1) return
+  if (page.folder_id === previous.folder_id && page.title === previous.title) return
+  if (title.value === previous.title) title.value = page.title
   if ((folderId.value || null) === previous.folder_id) folderId.value = page.folder_id ?? ''
-  baseline.value = { ...previous, folder_id: page.folder_id, revision: page.revision }
+  baseline.value = { ...previous, title: page.title, folder_id: page.folder_id, revision: page.revision }
 })
 
 const encounterMonsters = shallowRef<EncounterMonster[]>([])
@@ -152,9 +193,35 @@ function hasUnsavedChanges() {
   return busy.value || dirty.value || (ready.value && editor?.getMarkdown().trimEnd() !== baseline.value.markdown.trimEnd())
 }
 
+function canRenamePage() {
+  return !opening.value && !hasUnsavedChanges()
+}
+
+function canChangePageStatus() {
+  return !editing.value && canRenamePage()
+}
+
+defineExpose({ canChangePageStatus, canRenamePage })
+
 function confirmNavigation() {
   if (busy.value || opening.value) return false
-  return !hasUnsavedChanges() || window.confirm('Leave this page and discard unsaved changes?')
+  if (!hasUnsavedChanges()) return true
+  if (pendingNavigation.value) return pendingNavigation.value
+  const dialog = unsavedChangesDialog.value
+  if (!dialog) return false
+
+  dialog.returnValue = ''
+  dialog.showModal()
+  pendingNavigation.value = new Promise<boolean>(resolve => {
+    resolveNavigation = resolve
+  })
+  return pendingNavigation.value
+}
+
+function finishNavigation(leave: boolean) {
+  resolveNavigation?.(leave)
+  resolveNavigation = undefined
+  pendingNavigation.value = undefined
 }
 
 function openPageLinkPicker() {
@@ -263,6 +330,9 @@ onMounted(async () => {
     root: root.value,
     defaultValue: props.page.markdown,
     featureConfigs: {
+      [Crepe.Feature.CodeMirror]: {
+        languages: [plainText, ...languages],
+      },
       [Crepe.Feature.ImageBlock]: {
         onUpload(file) {
           // Store the image in the Markdown so it survives a browser reload.
@@ -281,15 +351,17 @@ onMounted(async () => {
             icon: '<span aria-hidden="true">🔗</span>',
             onRun: openPageLinkPicker,
           })
-          builder.getGroup('text').addItem('callout', {
-            label: 'Callout',
-            icon: '<span aria-hidden="true">ⓘ</span>',
-            onRun(ctx) {
-              const commands = ctx.get(commandsCtx)
-              commands.call(clearTextInCurrentBlockCommand.key)
-              commands.call(wrapInBlockTypeCommand.key, { nodeType: callout.type(ctx) })
-            },
-          })
+          for (const [variant, { label, icon }] of Object.entries(calloutVariants)) {
+            builder.getGroup('text').addItem(variant, {
+              label,
+              icon: `<span aria-hidden="true">${icon}</span>`,
+              onRun(ctx) {
+                const commands = ctx.get(commandsCtx)
+                commands.call(clearTextInCurrentBlockCommand.key)
+                commands.call(wrapInBlockTypeCommand.key, { nodeType: callout.type(ctx), attrs: { variant } })
+              },
+            })
+          }
           builder.getGroup('text').addItem('youtube', {
             label: 'YouTube',
             icon: '<span aria-hidden="true">▶</span>',
@@ -337,7 +409,7 @@ onMounted(async () => {
   editor.editor.use(bulletListSchema.extendSchema(allowListSpreadStrings))
     .use(orderedListSchema.extendSchema(allowListSpreadStrings))
     .use(extendListItemSchemaForTask.extendSchema(allowListSpreadStrings))
-    .use(normalizeImageCaptions).use(markdownDirectives).use(callout)
+    .use(normalizeImageCaptions).use(markdownDirectives).use(callout).use(calloutView(editing))
     .use(jellyfinBlock).use(jellyfinBlockView(editing))
     .use(dndbeyondBlock).use(dndbeyondBlockView(editing))
     .use(encounterBlock).use(encounterBlockView(editing, encounterMonsters))
@@ -367,6 +439,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  finishNavigation(false)
   window.clearTimeout(saveNoticeTimer)
   window.removeEventListener('beforeunload', warnBeforeUnload)
   window.removeEventListener('keydown', handleSaveShortcut, true)
@@ -439,15 +512,19 @@ async function toggleViewTask(event: MouseEvent) {
 }
 
 function handleSaveShortcut(event: KeyboardEvent) {
-  if (!editing.value || event.isComposing || event.altKey || event.shiftKey ||
+  if (!editing.value || event.isComposing || event.altKey ||
     !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
 
   event.preventDefault()
-  if (!event.repeat) void saveEdits(false)
+  if (!event.repeat) void saveEdits(event.shiftKey)
 }
 
 async function saveEdits(publish: boolean) {
-  if (!canSaveEdits.value) return
+  if (publish ? !canPublish.value : !canSaveEdits.value) return
+  if (!hasUnsavedChanges()) {
+    if (publish) await setEditing(false)
+    return
+  }
 
   window.clearTimeout(saveNoticeTimer)
   saveNotice.value = ''
@@ -462,25 +539,27 @@ async function saveEdits(publish: boolean) {
   }
 }
 
-async function save() {
-  if (!editor || !ready.value || busy.value || opening.value || props.movingPage || !title.value.trim()) return
+async function save(markdownToSave?: string) {
+  if (!editor || !canWritePage.value) return
 
   const draft = {
     title: title.value,
     folder_id: folderId.value || null,
-    markdown: editor.getMarkdown(),
+    markdown: markdownToSave ?? editor.getMarkdown(),
     revision: baseline.value.revision,
   }
   busy.value = true
   error.value = ''
   try {
     const saved = await savePage(props.page.id, draft)
+    saveFailed.value = false
     baseline.value = saved
     if (title.value === draft.title) title.value = saved.title
     markdown.value = editor.getMarkdown()
     emit('saved', saved)
     return true
   } catch (cause) {
+    saveFailed.value = true
     error.value = cause instanceof Error ? cause.message : 'Could not save the page.'
   } finally {
     busy.value = false
@@ -621,7 +700,8 @@ function downloadMarkdown() {
             </svg>
           </button>
           <button type="button" class="page-edit-icon page-save-button page-save-publish"
-            aria-label="Save &amp; publish" data-tooltip="Save &amp; publish" :disabled="!canSaveEdits" @click="saveEdits(true)">
+            aria-label="Save &amp; publish" aria-keyshortcuts="Meta+Shift+S Control+Shift+S"
+            data-tooltip="Save &amp; publish (⌘⇧S / Ctrl+Shift+S)" :disabled="!canPublish" @click="saveEdits(true)">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M10 18H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h11l3 3v5M6 2v5h8V2M6 18v-6h5" />
               <path d="M11 17s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z" />
@@ -634,6 +714,25 @@ function downloadMarkdown() {
           </span>
         </div>
       </form>
+      <dialog ref="unsavedChangesDialog" aria-labelledby="unsaved-changes-title"
+        aria-describedby="unsaved-changes-description"
+        @close="finishNavigation(unsavedChangesDialog?.returnValue === 'discard')"
+        class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+        <h3 id="unsaved-changes-title" class="text-lg font-semibold">Discard unsaved changes?</h3>
+        <p id="unsaved-changes-description" class="mt-2 text-sm text-slate-600 dark:text-slate-400">
+          Your edits will be lost if you leave this page.
+        </p>
+        <form method="dialog" class="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="submit" value="stay" autofocus
+            class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800">
+            Stay on page
+          </button>
+          <button type="submit" value="discard"
+            class="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800">
+            Discard changes
+          </button>
+        </form>
+      </dialog>
       <dialog v-if="editing" ref="pageLinkDialog" aria-labelledby="page-link-title"
         class="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div class="flex items-center justify-between gap-4">
@@ -715,6 +814,23 @@ function downloadMarkdown() {
   padding: 1.25rem var(--document-gutter) 2.5rem;
 }
 
+.document-editor .milkdown .milkdown-code-block .language-button {
+  opacity: 1;
+}
+
+.document-editor .milkdown .ProseMirror[contenteditable="false"] .language-button {
+  cursor: default;
+}
+
+.document-editor .milkdown .ProseMirror[contenteditable="false"] .language-button .expand-icon {
+  display: none;
+}
+
+.document-editor .milkdown .milkdown-code-block .language-list {
+  height: auto;
+  max-height: min(16rem, 40dvh);
+}
+
 .document-editor .milkdown .milkdown-image-inline,
 .document-editor .milkdown .milkdown-image-block > .image-wrapper {
   min-width: 0;
@@ -731,23 +847,68 @@ function downloadMarkdown() {
 }
 
 .document-editor .milkdown [data-callout] {
+  --callout-border: #0f766e;
+  --callout-background: #f0fdfa;
+  --callout-border-dark: #2dd4bf;
+  --callout-background-dark: #042f2e;
   margin-block: 1rem;
   padding: 0.65rem 1rem;
-  border-inline-start: 3px solid #0f766e;
+  border-inline-start: 3px solid var(--callout-border);
   border-radius: 0.35rem;
-  background: #f0fdfa;
+  background: var(--callout-background);
 }
 
 [data-theme="dark"] .document-editor .milkdown [data-callout] {
-  border-inline-start-color: #2dd4bf;
-  background: #042f2e;
+  border-inline-start-color: var(--callout-border-dark);
+  background: var(--callout-background-dark);
 }
 
-.document-editor .milkdown [data-callout] > :first-child {
+.document-editor .milkdown [data-callout="info"] {
+  --callout-border: #2563eb;
+  --callout-background: #eff6ff;
+  --callout-border-dark: #60a5fa;
+  --callout-background-dark: #172554;
+}
+
+.document-editor .milkdown [data-callout="warning"] {
+  --callout-border: #b45309;
+  --callout-background: #fffbeb;
+  --callout-border-dark: #fbbf24;
+  --callout-background-dark: #451a03;
+}
+
+.document-editor .milkdown [data-callout="alert"] {
+  --callout-border: #b91c1c;
+  --callout-background: #fef2f2;
+  --callout-border-dark: #f87171;
+  --callout-background-dark: #450a0a;
+}
+
+.document-editor .milkdown [data-callout="success"] {
+  --callout-border: #15803d;
+  --callout-background: #f0fdf4;
+  --callout-border-dark: #4ade80;
+  --callout-background-dark: #052e16;
+}
+
+.document-editor .milkdown .callout-controls:not([hidden]) {
+  margin-block-end: 0.5rem;
+}
+
+.document-editor .milkdown .callout-controls select {
+  appearance: auto;
+  border: 1px solid var(--crepe-color-outline);
+  border-radius: 0.3rem;
+  background: var(--crepe-color-surface);
+  padding: 0.15rem 0.4rem;
+  font-size: 0.875rem;
+}
+
+.document-editor .milkdown [data-callout] > div:last-child > :first-child {
   margin-block-start: 0;
 }
 
-.document-editor .milkdown [data-callout] > :last-child {
+.document-editor .milkdown [data-callout] > div:last-child > :last-child {
   margin-block-end: 0;
 }
 

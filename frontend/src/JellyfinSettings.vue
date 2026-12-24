@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref } from 'vue'
-import ThemeToggle from './ThemeToggle.vue'
 import { connectJellyfin, disconnectJellyfin, getJellyfinSettings } from './jellyfinApi'
 import { WorkspaceError } from './workspaceApi'
 
@@ -77,18 +76,14 @@ async function disconnect() {
 </script>
 
 <template>
-  <main class="mx-auto max-w-3xl px-4 py-6 sm:px-8">
-    <header class="flex h-16 items-center justify-between border-b border-slate-200 dark:border-slate-800">
-      <RouterLink :to="{ name: 'workspace' }" class="font-semibold hover:underline">Back to workspace</RouterLink>
-      <ThemeToggle />
-    </header>
-    <h1 class="mt-8 text-3xl font-semibold tracking-tight">Settings</h1>
-    <p v-if="loading" role="status" class="mt-4">Loading settings…</p>
-    <p v-if="signedOut" class="mt-4"><RouterLink :to="{ name: 'profile' }" class="underline">Sign in to manage your settings</RouterLink></p>
+  <section class="mt-6 space-y-4 rounded-lg border border-slate-200 p-5 dark:border-slate-800"
+    aria-labelledby="jellyfin-heading">
+    <h2 id="jellyfin-heading" class="text-xl font-semibold">Jellyfin</h2>
+    <p v-if="loading" role="status" class="mt-4">Loading Jellyfin settings…</p>
+    <p v-if="signedOut" class="mt-4">Your session expired. Reload the page to sign in again.</p>
     <p v-else-if="error" role="alert" class="mt-4 text-red-800 dark:text-red-300">{{ error }}</p>
 
-    <section v-if="loaded && !signedOut" class="mt-6 space-y-4 rounded-lg border border-slate-200 p-5 dark:border-slate-800">
-      <h2 class="text-xl font-semibold">Jellyfin</h2>
+    <div v-if="loaded && !signedOut" class="space-y-4">
       <p v-if="connectedServer" class="break-all text-sm">Connected to {{ connectedServer }}</p>
       <p v-if="connectedServer && !servers.includes(connectedServer)" class="text-sm">This server is no longer available. Choose another server or disconnect.</p>
       <p v-if="!servers.length" class="text-sm">No Jellyfin servers are available. Ask your Serpentmaster administrator to configure one.</p>
@@ -120,6 +115,6 @@ async function disconnect() {
         Disconnect
       </button>
       <p v-if="busy || notice" role="status" class="text-sm">{{ busy ? 'Updating connection…' : notice }}</p>
-    </section>
-  </main>
+    </div>
+  </section>
 </template>

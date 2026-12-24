@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import JellyfinSettings from './JellyfinSettings.vue'
 import ThemeToggle from './ThemeToggle.vue'
 import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './stores/auth'
+import { useEditorSettings } from './stores/editorSettings'
 
 const auth = useAuth()
+const editorSettings = useEditorSettings()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
@@ -48,7 +51,7 @@ function signInDestination() {
       return destination.fullPath
     }
   }
-  return { name: 'workspace' }
+  return { name: route.path === '/settings' ? 'profile' : 'workspace' }
 }
 
 async function submit() {
@@ -95,9 +98,10 @@ onMounted(initialize)
 </script>
 
 <template>
-  <main class="mx-auto max-w-md px-6 py-16 sm:py-24">
+  <main class="mx-auto px-6"
+    :class="ready && auth.user ? 'max-w-3xl py-6 sm:px-8' : 'max-w-md py-16 sm:py-24'">
     <header class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-4xl font-semibold tracking-tight">Serpentmaster</h1>
+      <h1 class="text-4xl font-semibold tracking-tight">{{ ready && auth.user ? 'Profile & settings' : 'Serpentmaster' }}</h1>
       <ThemeToggle />
     </header>
 
@@ -148,5 +152,18 @@ onMounted(initialize)
         {{ registering ? 'Back to sign in' : 'Create an account' }}
       </button>
     </section>
+
+    <section v-if="ready && auth.user" class="mt-8" aria-labelledby="editor-settings-heading">
+      <h2 id="editor-settings-heading" class="text-xl font-medium">Editor</h2>
+      <label class="mt-3 flex items-center gap-2 font-medium">
+        <input type="checkbox" :checked="editorSettings.autosave" aria-describedby="autosave-help"
+          @change="editorSettings.setAutosave(($event.target as HTMLInputElement).checked)">
+        Autosave page edits
+      </label>
+      <p id="autosave-help" class="mt-1 text-sm text-slate-700 dark:text-slate-300">
+        Save changes after about a second and a half of inactivity. This preference applies in this browser.
+      </p>
+    </section>
+    <JellyfinSettings v-if="ready && auth.user" />
   </main>
 </template>

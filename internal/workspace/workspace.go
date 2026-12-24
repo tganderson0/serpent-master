@@ -107,6 +107,21 @@ type updatePageInput struct {
 	}
 }
 
+type renamePageInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Title    string `json:"title" minLength:"1" maxLength:"120"`
+		Revision int32  `json:"revision" minimum:"1"`
+	}
+}
+
+type renameFolderInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body struct {
+		Name string `json:"name" minLength:"1" maxLength:"120"`
+	}
+}
+
 type setPageArchivedInput struct {
 	ID   string `path:"id" format:"uuid"`
 	Body struct {
@@ -151,6 +166,10 @@ func Register(api huma.API, service *Service) {
 		DefaultStatus: http.StatusCreated, MaxBodyBytes: 4096, Errors: []int{401, 404},
 	}, service.createFolder)
 	huma.Register(api, huma.Operation{
+		OperationID: "rename-folder", Method: http.MethodPut, Path: "/api/v1/folders/{id}/name",
+		MaxBodyBytes: 4096, Errors: []int{401, 404},
+	}, service.renameFolder)
+	huma.Register(api, huma.Operation{
 		OperationID: "set-folder-archived", Method: http.MethodPut, Path: "/api/v1/folders/{id}/archive",
 		MaxBodyBytes: 4096, Errors: []int{401, 404},
 	}, service.setFolderArchived)
@@ -170,6 +189,10 @@ func Register(api huma.API, service *Service) {
 		OperationID: "update-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}",
 		MaxBodyBytes: 6*maxMarkdownBytes + 4096, Errors: []int{401, 404, 409, 413},
 	}, service.updatePage)
+	huma.Register(api, huma.Operation{
+		OperationID: "rename-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}/name",
+		MaxBodyBytes: 4096, Errors: []int{401, 404, 409},
+	}, service.renamePage)
 	huma.Register(api, huma.Operation{
 		OperationID: "set-page-archived", Method: http.MethodPut, Path: "/api/v1/pages/{id}/archive",
 		MaxBodyBytes: 4096, Errors: []int{401, 404, 409},
@@ -307,6 +330,32 @@ func (s *Service) createFolder(ctx context.Context, input *createFolderInput) (*
 	}}, nil
 }
 
+func (s *Service) renameFolder(ctx context.Context, input *renameFolderInput) (*folderResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	name, err := cleanName(input.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.queries.RenameFolder(ctx, generated.RenameFolderParams{OwnerID: owner, ID: id, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, huma.Error404NotFound("Folder not found.")
+	}
+	if err != nil {
+		return nil, s.databaseError(ctx, "rename folder", err)
+	}
+	return &folderResponse{Body: folder{
+		ID: f.ID.String(), ParentID: optionalID(f.ParentID), Name: f.Name,
+		Archived: f.Archived, SortOrder: optionalSortOrder(f.SortOrder),
+	}}, nil
+}
+
 func (s *Service) setFolderArchived(ctx context.Context, input *setFolderArchivedInput) (*folderResponse, error) {
 	owner, err := s.owner(ctx)
 	if err != nil {
@@ -424,6 +473,31 @@ func (s *Service) updatePage(ctx context.Context, input *updatePageInput) (*page
 	}
 	if err != nil {
 		return nil, s.databaseError(ctx, "update page", err)
+	}
+	return respondPage(p), nil
+}
+
+func (s *Service) renamePage(ctx context.Context, input *renamePageInput) (*pageResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID(&input.ID)
+	if err != nil {
+		return nil, err
+	}
+	title, err := cleanName(input.Body.Title)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.queries.RenamePage(ctx, generated.RenamePageParams{
+		OwnerID: owner, ID: id, Title: title, Revision: input.Body.Revision,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, s.pageMutationConflict(ctx, owner, id)
+	}
+	if err != nil {
+		return nil, s.databaseError(ctx, "rename page", err)
 	}
 	return respondPage(p), nil
 }

@@ -192,6 +192,75 @@ func (q *Queries) LockWorkspaceOrder(ctx context.Context, id pgtype.UUID) (pgtyp
 	return id, err
 }
 
+const renameFolder = `-- name: RenameFolder :one
+UPDATE folders SET name = $1
+WHERE owner_id = $2 AND id = $3
+  AND NOT workspace_folder_archived(owner_id, parent_id)
+RETURNING id, parent_id, name, archived, sort_order
+`
+
+type RenameFolderParams struct {
+	Name    string
+	OwnerID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+type RenameFolderRow struct {
+	ID        pgtype.UUID
+	ParentID  pgtype.UUID
+	Name      string
+	Archived  bool
+	SortOrder pgtype.Int8
+}
+
+func (q *Queries) RenameFolder(ctx context.Context, arg RenameFolderParams) (RenameFolderRow, error) {
+	row := q.db.QueryRow(ctx, renameFolder, arg.Name, arg.OwnerID, arg.ID)
+	var i RenameFolderRow
+	err := row.Scan(
+		&i.ID,
+		&i.ParentID,
+		&i.Name,
+		&i.Archived,
+		&i.SortOrder,
+	)
+	return i, err
+}
+
+const renamePage = `-- name: RenamePage :one
+UPDATE pages SET title = $1, revision = revision + 1
+WHERE owner_id = $2 AND id = $3 AND revision = $4
+  AND NOT workspace_folder_archived(owner_id, folder_id)
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived, sort_order
+`
+
+type RenamePageParams struct {
+	Title    string
+	OwnerID  pgtype.UUID
+	ID       pgtype.UUID
+	Revision int32
+}
+
+func (q *Queries) RenamePage(ctx context.Context, arg RenamePageParams) (Page, error) {
+	row := q.db.QueryRow(ctx, renamePage,
+		arg.Title,
+		arg.OwnerID,
+		arg.ID,
+		arg.Revision,
+	)
+	var i Page
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.FolderID,
+		&i.Title,
+		&i.Markdown,
+		&i.Revision,
+		&i.Archived,
+		&i.SortOrder,
+	)
+	return i, err
+}
+
 const reorderWorkspace = `-- name: ReorderWorkspace :one
 WITH RECURSIVE ancestors AS (
     SELECT f.id, f.parent_id, f.archived FROM folders f

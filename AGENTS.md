@@ -21,7 +21,8 @@ Registration, login, logout, and current-user lookup are implemented. Account ad
 
 ## Workspace and Markdown
 
-- The signed-in workspace is at `/editor`. Pages can be opened directly at `/editor/:pageId`. Folders can be nested. Pages can be renamed and moved with the Save page action.
+- The signed-in workspace is at `/editor`. Pages can be opened directly at `/editor/:pageId`. Folders can be nested. Pages can be renamed and moved from the editor.
 - `internal/workspace` owns the workspace API. Scope every workspace query to the authenticated account. The composite foreign keys enforce same-owner folder relationships. Page updates include the last-read revision and return HTTP 409 on stale writes.
-- `frontend/src/Workspace.vue` owns folder navigation and page loading. `frontend/src/Editor.vue` uses Milkdown Crepe (ProseMirror) for formatted editing and Markdown shortcuts. Pages open in read-only View mode. Use the pencil button to edit. Changes save explicitly to PostgreSQL, and Markdown files can be opened and downloaded.
+- `frontend/src/Workspace.vue` owns folder navigation and page loading. `frontend/src/Editor.vue` uses Milkdown Crepe (ProseMirror) for formatted editing and Markdown shortcuts. Pages open in read-only View mode. Use the pencil button to edit. Edits autosave to PostgreSQL after a short pause by default. The per-account browser preference is in Profile & settings, and manual saves are available. Markdown files can be opened and downloaded.
 - `frontend/src/callout.ts` defines the Callout node using Milkdown Kit and `remark-directive`. Keep parsing and serialization paired when adding custom nodes, and check that a block survives a save and reopen. Callouts persist as `:::callout` directives.
+- Whenever you add, change, or remove a keyboard shortcut, update the Keyboard Shortcuts help page (`/help/keyboard-shortcuts`, defined in `frontend/src/EditorHelp.vue`) in the same change.

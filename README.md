@@ -35,6 +35,8 @@ The production image runs as a non-root user and embeds the Vue build. The app b
 
 Production uses secure, host-only session cookies, so access it through HTTPS. Set `REGISTRATION_ENABLED=true` in `.env` before running `make prod` to allow account creation. Restore `false` and rerun `make prod` to close registration after creating accounts. Sessions default to a seven-day maximum lifetime and a 24-hour idle timeout. Authentication limits use the direct peer IP. Clients behind the same reverse proxy share its limit.
 
+To install Serpentmaster as an app, open the HTTPS site and choose **Install** in a supported browser. On iPhone or iPad, use **Share → Add to Home Screen** in Safari. The installed app opens Serpentmaster in its own window and requires a connection to your server. You can also try installation on the development site using `localhost`.
+
 Go applies pending Goose migrations before serving. Inspect service and health status with `docker compose ps` and logs with `docker compose logs app`. Run `make prod-down` to stop production and retain its data.
 
 ## Development commands
