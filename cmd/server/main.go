@@ -20,6 +20,7 @@ import (
 	"serpentmaster/internal/auth"
 	"serpentmaster/internal/config"
 	"serpentmaster/internal/database/generated"
+	"serpentmaster/internal/jellyfin"
 	"serpentmaster/internal/server"
 	"serpentmaster/internal/workspace"
 	"serpentmaster/migrations"
@@ -38,7 +39,7 @@ func run() error {
 
 	args := os.Args[1:]
 	if len(args) == 1 && args[0] == "openapi" {
-		api := server.RegisterAPI(chi.NewRouter(), nil, nil)
+		api := server.RegisterAPI(chi.NewRouter(), nil, nil, nil)
 		return json.NewEncoder(os.Stdout).Encode(api.OpenAPI())
 	}
 	if len(args) == 1 && args[0] == "healthcheck" {
@@ -98,9 +99,14 @@ func run() error {
 		return err
 	}
 
+	music, err := jellyfin.New(queries, accounts, cfg.JellyfinServers)
+	if err != nil {
+		return err
+	}
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.Router(pool.Ping, frontendFS(), accounts, workspace.New(queries, accounts, logger)),
+		Handler:           server.Router(pool.Ping, frontendFS(), accounts, workspace.New(queries, accounts, logger), music),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -181,6 +181,8 @@ function updatePage(page: Page) {
       </div>
       <h1 class="sr-only">Workspace</h1>
       <div class="flex items-center gap-2">
+        <RouterLink v-if="!loading && !signedOut" :to="{ name: 'settings' }"
+          class="rounded-md px-2 py-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800">Settings</RouterLink>
         <ThemeToggle />
         <button v-if="currentPage" type="button"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"

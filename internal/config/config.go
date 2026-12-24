@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Port                string
 	DatabaseURL         string
+	JellyfinServers     string
 	LogLevel            slog.Level
 	RegistrationEnabled bool
 	SecureCookies       bool
@@ -19,7 +20,7 @@ type Config struct {
 }
 
 func Load() (Config, error) {
-	cfg := Config{Port: os.Getenv("APP_PORT"), DatabaseURL: os.Getenv("DATABASE_URL")}
+	cfg := Config{Port: os.Getenv("APP_PORT"), DatabaseURL: os.Getenv("DATABASE_URL"), JellyfinServers: os.Getenv("JELLYFIN_SERVERS")}
 	if cfg.Port == "" {
 		cfg.Port = "8080"
 	}

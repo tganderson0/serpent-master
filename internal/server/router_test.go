@@ -14,7 +14,7 @@ func TestRouter(t *testing.T) {
 	frontend := fstest.MapFS{
 		"index.html": {Data: []byte("<html>Serpentmaster</html>")},
 	}
-	router := Router(func(context.Context) error { return errors.New("offline") }, frontend, nil, nil)
+	router := Router(func(context.Context) error { return errors.New("offline") }, frontend, nil, nil, nil)
 
 	for _, test := range []struct {
 		path string
@@ -43,7 +43,7 @@ func TestRouter(t *testing.T) {
 }
 
 func TestCrossOriginWriteIsRejected(t *testing.T) {
-	router := Router(func(context.Context) error { return nil }, nil, nil, nil)
+	router := Router(func(context.Context) error { return nil }, nil, nil, nil, nil)
 	request := httptest.NewRequest(http.MethodPost, "http://example.com/api/v1/status", nil)
 	request.Header.Set("Origin", "https://other.example")
 	request.Header.Set("Sec-Fetch-Site", "cross-site")

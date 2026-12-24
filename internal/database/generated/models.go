@@ -15,6 +15,13 @@ type Folder struct {
 	Name     string
 }
 
+type JellyfinConnection struct {
+	OwnerID        pgtype.UUID
+	ServerUrl      string
+	JellyfinUserID string
+	AccessToken    string
+}
+
 type Page struct {
 	ID       pgtype.UUID
 	OwnerID  pgtype.UUID

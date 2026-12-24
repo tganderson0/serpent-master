@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"serpentmaster/internal/auth"
+	"serpentmaster/internal/jellyfin"
 	"serpentmaster/internal/workspace"
 )
 
@@ -23,7 +24,7 @@ type statusResponse struct {
 	}
 }
 
-func RegisterAPI(router chi.Router, accounts *auth.Service, documents *workspace.Service) huma.API {
+func RegisterAPI(router chi.Router, accounts *auth.Service, documents *workspace.Service, music *jellyfin.Service) huma.API {
 	config := huma.DefaultConfig("Serpentmaster API", "0.1.0")
 	config.OpenAPIPath = "/api/openapi"
 	config.DocsPath = "/api/docs"
@@ -37,10 +38,11 @@ func RegisterAPI(router chi.Router, accounts *auth.Service, documents *workspace
 	})
 	auth.Register(api, accounts)
 	workspace.Register(api, documents)
+	jellyfin.Register(api, music)
 	return api
 }
 
-func Router(ping func(context.Context) error, frontend fs.FS, accounts *auth.Service, documents *workspace.Service) http.Handler {
+func Router(ping func(context.Context) error, frontend fs.FS, accounts *auth.Service, documents *workspace.Service, music *jellyfin.Service) http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID, middleware.Recoverer)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -56,11 +58,11 @@ func Router(ping func(context.Context) error, frontend fs.FS, accounts *auth.Ser
 		w.WriteHeader(http.StatusOK)
 	})
 	if accounts == nil {
-		RegisterAPI(router, nil, documents)
+		RegisterAPI(router, nil, documents, music)
 	} else {
 		router.Group(func(apiRouter chi.Router) {
 			apiRouter.Use(accounts.Middleware)
-			RegisterAPI(apiRouter, accounts, documents)
+			RegisterAPI(apiRouter, accounts, documents, music)
 		})
 	}
 

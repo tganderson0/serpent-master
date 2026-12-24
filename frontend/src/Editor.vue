@@ -9,6 +9,7 @@ import {
 } from '@milkdown/kit/preset/commonmark'
 import { replaceAll } from '@milkdown/kit/utils'
 import { callout, markdownDirectives } from './callout'
+import { jellyfinBlock, jellyfinBlockView } from './jellyfinBlock'
 import { headingLinks, type HeadingLink } from './headingLinks'
 import { savePage, type Folder, type Page } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
@@ -141,12 +142,21 @@ onMounted(async () => {
               commands.call(wrapInBlockTypeCommand.key, { nodeType: callout.type(ctx) })
             },
           })
+          builder.getGroup('text').addItem('jellyfin', {
+            label: 'Jellyfin player',
+            icon: '<span aria-hidden="true">♫</span>',
+            onRun(ctx) {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              const view = ctx.get(editorViewCtx)
+              view.dispatch(view.state.tr.replaceSelectionWith(jellyfinBlock.type(ctx).create()).scrollIntoView())
+            },
+          })
         },
       },
     },
   })
   editor.setReadonly(true)
-  editor.editor.use(markdownDirectives).use(callout)
+  editor.editor.use(markdownDirectives).use(callout).use(jellyfinBlock).use(jellyfinBlockView(editing))
     .use(headingLinks((value) => {
       emit('headings', value)
       trackActiveHeading()

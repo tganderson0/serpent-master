@@ -93,7 +93,7 @@ func Register(api huma.API, service *Service) {
 // RedactCredentialErrors prevents Huma's validation details from reflecting submitted passwords.
 func RedactCredentialErrors(ctx huma.Context, _ string, value any) (any, error) {
 	switch ctx.Operation().OperationID {
-	case "register-user", "login":
+	case "register-user", "login", "connect-jellyfin":
 		if problem, ok := value.(*huma.ErrorModel); ok {
 			problem.Errors = nil
 		}

@@ -52,3 +52,11 @@ Run these through Compose using the Makefile.
 The API exposes `/api/v1/status`, `/api/docs`, and `/api/openapi.json`. Account endpoints under `/api/v1/auth` provide `POST /register`, `POST /login`, `POST /logout`, `GET /me`, and `GET /options`. The app also exposes `/healthz` for liveness and `/readyz` for database readiness.
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run `TestAuthPostgres` with `go test ./internal/server`. The test applies migrations and writes test account and session records. Password changes, account administration, and browser test automation are future work.
+
+## Jellyfin players
+
+Set `JELLYFIN_SERVERS` in `.env` to a comma-separated list of trusted Jellyfin base URLs, such as `https://media.example.com/jellyfin,http://192.168.1.20:8096`. Use URLs reachable from the app container and include Jellyfin's base path if it has one. Restart the Compose deployment to apply the setting. Use HTTPS across untrusted networks because Serpentmaster sends the Jellyfin credentials to this server when connecting.
+
+In the workspace, open **Settings** and sign in to one of the configured Jellyfin servers with your Jellyfin account. Each Serpentmaster account has one connection. The database stores the Jellyfin access token. Disconnecting removes the saved connection from Serpentmaster. Manage Jellyfin-side session revocation in Jellyfin.
+
+In a page's Edit mode, choose **Jellyfin player** from the block menu. Search for a song or playlist, select it, and save the page. The repeat button cycles through Off, Repeat Playlist, and Repeat One. Repeat Playlist starts over after its last song, with a new order if Shuffle is on. Repeat One loops the current song. Open **Playlist songs** to see every track and play one directly. Change Repeat or Shuffle in Edit mode to save the setting, or toggle either during playback. The picker and saved player show album or playlist artwork when Jellyfin provides it. Playback uses browser-supported audio from the connected library. The Markdown stores the item ID, label, kind, and optional repeat and shuffle settings in a `:::jellyfin` directive.

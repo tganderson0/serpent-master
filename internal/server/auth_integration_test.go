@@ -21,6 +21,7 @@ import (
 
 	"serpentmaster/internal/auth"
 	"serpentmaster/internal/database/generated"
+	"serpentmaster/internal/jellyfin"
 	"serpentmaster/internal/workspace"
 	"serpentmaster/migrations"
 )
@@ -53,7 +54,7 @@ func TestAuthPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := Router(pool.Ping, nil, accounts, workspace.New(generated.New(pool), accounts, logger))
+	router := Router(pool.Ping, nil, accounts, workspace.New(generated.New(pool), accounts, logger), nil)
 	username := "test_" + strings.ToLower(rand.Text()[:15])
 	defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", username)
 	password := "long integration password"
@@ -130,9 +131,138 @@ func TestAuthPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		otherAuthRouter := Router(pool.Ping, nil, otherAccounts, nil)
+		otherAuthRouter := Router(pool.Ping, nil, otherAccounts, nil, nil)
 		call(otherAuthRouter, "POST", "register", credentials(other, password), nil, 201)
 		otherCookie := call(otherAuthRouter, "POST", "login", credentials(other, password), nil, 200).Result().Cookies()[0]
+
+		// Jellyfin credentials, media lookups, and streams are scoped to the owning account.
+		{
+			const songID = "11111111111111111111111111111111"
+			const playlistID = "22222222222222222222222222222222"
+			const jellyfinUserID = "33333333333333333333333333333333"
+			const albumID = "44444444444444444444444444444444"
+			const coverPNG = "\x89PNG\r\n\x1a\n"
+			const token = "fake-jellyfin-access-token"
+			const loginPath = "/jellyfin/Users/AuthenticateByName"
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == loginPath && r.Method == http.MethodPost {
+					var credentials struct{ Username, Pw string }
+					if json.NewDecoder(r.Body).Decode(&credentials) != nil || credentials.Username != "listener" || credentials.Pw != "fixture-password" {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{"AccessToken": token, "User": map[string]string{"Id": jellyfinUserID}})
+					return
+				}
+				if !strings.Contains(r.Header.Get("Authorization"), `Token="`+token+`"`) {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				query := r.URL.Query()
+				song := map[string]any{"Id": songID, "Name": "Test song", "Type": "Audio", "Path": "/music/fixture.mp3"}
+				playlist := map[string]any{"Id": playlistID, "Name": "Test playlist", "Type": "Playlist"}
+				if query.Get("enableImages") == "true" {
+					song["AlbumId"] = albumID
+					song["AlbumPrimaryImageTag"] = "album-cover"
+					playlist["ImageTags"] = map[string]string{"Primary": "playlist-cover"}
+				}
+				switch r.URL.Path {
+				case "/jellyfin/Items", "/jellyfin/Playlists/" + playlistID + "/Items":
+					if query.Get("userId") != jellyfinUserID {
+						t.Error("library request missing user scope")
+					}
+					items := []map[string]any{song}
+					if r.URL.Path == "/jellyfin/Items" {
+						switch query.Get("ids") {
+						case "":
+							items = append(items, playlist)
+						case songID:
+							if query.Get("fields") != "Path" {
+								t.Error("stream lookup did not verify the media path")
+							}
+						case playlistID:
+							if query.Get("includeItemTypes") == "Audio,Playlist" {
+								items = []map[string]any{playlist}
+							} else {
+								items = []map[string]any{}
+							}
+						default:
+							items = []map[string]any{}
+						}
+					}
+					json.NewEncoder(w).Encode(map[string]any{"Items": items, "TotalRecordCount": len(items)})
+				case "/jellyfin/Items/" + albumID + "/Images/Primary", "/jellyfin/Items/" + playlistID + "/Images/Primary":
+					if query.Get("maxWidth") != "192" || query.Get("maxHeight") != "192" {
+						t.Error("cover request missing thumbnail dimensions")
+					}
+					w.Header().Set("Content-Type", "image/png")
+					w.Write([]byte(coverPNG))
+				case "/jellyfin/Audio/" + songID + "/stream":
+					if r.Header.Get("Range") != "bytes=0-6" || query.Get("static") != "true" {
+						t.Error("stream request did not forward the range or request direct play")
+					}
+					w.Header().Set("Content-Type", "audio/mpeg")
+					w.Header().Set("Content-Range", "bytes 0-6/9")
+					w.WriteHeader(http.StatusPartialContent)
+					w.Write([]byte("fixture"))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			music, err := jellyfin.New(generated.New(pool), accounts, upstream.URL+"/jellyfin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			musicRouter := Router(pool.Ping, nil, accounts, nil, music)
+			connectBody := func(server string) string {
+				encoded, err := json.Marshal(map[string]string{"server_url": server, "username": "listener", "password": "fixture-password"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(encoded)
+			}
+			call(musicRouter, "GET", "/jellyfin", "", nil, 401)
+			call(musicRouter, "PUT", "/jellyfin", connectBody(upstream.URL), next, 400)
+			result := call(musicRouter, "PUT", "/jellyfin", connectBody(upstream.URL+"/jellyfin"), next, 200)
+			if strings.Contains(result.Body.String(), token) || strings.Contains(result.Body.String(), "fixture-password") {
+				t.Fatal("connection response leaked credentials")
+			}
+			call(musicRouter, "GET", "/jellyfin/tracks", "", otherCookie, 409)
+			result = call(musicRouter, "GET", "/jellyfin/tracks", "", next, 200)
+			if !strings.Contains(result.Body.String(), "Test song") || !strings.Contains(result.Body.String(), "Test playlist") ||
+				strings.Contains(result.Body.String(), "/music/") {
+				t.Fatalf("unexpected library response: %s", result.Body)
+			}
+			call(musicRouter, "GET", "/jellyfin/playlists/"+playlistID+"/tracks", "", next, 200)
+			call(musicRouter, "GET", "/jellyfin/tracks/"+playlistID+"/audio", "", next, 404)
+
+			for _, id := range []string{songID, playlistID} {
+				path := "/jellyfin/media/" + id + "/cover"
+				call(musicRouter, "GET", path, "", otherCookie, 409)
+				response := call(musicRouter, "GET", path, "", next, 200)
+				if response.Header().Get("Content-Type") != "image/png" || response.Body.String() != coverPNG {
+					t.Fatalf("unexpected cover response: %v %q", response.Header(), response.Body.String())
+				}
+			}
+			call(musicRouter, "GET", "/jellyfin/media/"+albumID+"/cover", "", next, 404)
+
+			audioPath := "/jellyfin/tracks/" + songID + "/audio"
+			call(musicRouter, "GET", audioPath, "", otherCookie, 409)
+			req := httptest.NewRequest("GET", "https://app.example.com/api/v1"+audioPath, nil)
+			req.AddCookie(next)
+			req.Header.Set("Range", "bytes=0-6")
+			audio := httptest.NewRecorder()
+			musicRouter.ServeHTTP(audio, req)
+			if audio.Code != 206 || audio.Body.String() != "fixture" || audio.Header().Get("Content-Range") != "bytes 0-6/9" {
+				t.Fatalf("unexpected stream response: %d %v %s", audio.Code, audio.Header(), audio.Body)
+			}
+			call(musicRouter, "DELETE", "/jellyfin", "", otherCookie, 204)
+			call(musicRouter, "GET", "/jellyfin/tracks", "", next, 200)
+			call(musicRouter, "DELETE", "/jellyfin", "", next, 204)
+			call(musicRouter, "GET", "/jellyfin/tracks", "", next, 409)
+		}
 
 		decode := func(response *httptest.ResponseRecorder) map[string]any {
 			t.Helper()
@@ -221,7 +351,7 @@ func TestAuthPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	privateRouter := Router(pool.Ping, nil, privateAccounts, nil)
+	privateRouter := Router(pool.Ping, nil, privateAccounts, nil, nil)
 	call(privateRouter, "POST", "register", credentials(username, password), nil, 403)
 
 	// The second service has a fresh client rate limiter.

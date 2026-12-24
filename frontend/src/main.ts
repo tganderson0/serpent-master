@@ -8,6 +8,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', component: Home },
+    { path: '/settings', name: 'settings', component: () => import('./Settings.vue') },
     { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
   ],
 })
