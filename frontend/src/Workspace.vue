@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from './Editor.vue'
+import type { HeadingLink } from './headingLinks'
 import {
   createFolder, createPage, loadPage, loadWorkspace, WorkspaceError,
   type Folder, type Page, type PageSummary,
@@ -11,6 +12,11 @@ const route = useRoute()
 const router = useRouter()
 const folders = ref<Folder[]>([])
 const pages = ref<PageSummary[]>([])
+const navigatorOpen = ref(true)
+const outlineOpen = ref(false)
+const headings = ref<HeadingLink[]>([])
+const activeHeading = ref<string | null>(null)
+const outlineContents = ref<HTMLElement>()
 const activeFolder = ref<string | null>(null)
 const currentPage = ref<Page | null>(null)
 const loading = ref(true)
@@ -62,6 +68,26 @@ onMounted(async () => {
   }
 })
 onScopeDispose(() => workspaceRequest.abort())
+
+watch(pageId, () => {
+  outlineOpen.value = false
+  headings.value = []
+  activeHeading.value = null
+})
+
+watch([activeHeading, outlineOpen], ([, open]) => {
+  const panel = outlineContents.value
+  const link = panel?.querySelector('[aria-current="location"]')
+  if (!open || !panel || !link) return
+
+  const panelBounds = panel.getBoundingClientRect()
+  const linkBounds = link.getBoundingClientRect()
+  if (linkBounds.top < panelBounds.top) {
+    panel.scrollTop += linkBounds.top - panelBounds.top
+  } else if (linkBounds.bottom > panelBounds.bottom) {
+    panel.scrollTop += linkBounds.bottom - panelBounds.bottom
+  }
+}, { flush: 'post' })
 
 watch([pageId, loading, workspaceError], async ([id, pending, error], _, onCleanup) => {
   if (pending || error || !id) {
@@ -136,10 +162,33 @@ function updatePage(page: Page) {
 </script>
 
 <template>
-  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-8">
-    <header class="flex items-center justify-between border-b border-slate-200 pb-4">
-      <RouterLink to="/" class="font-semibold text-slate-900 hover:underline">Serpentmaster</RouterLink>
-      <h1 class="text-sm font-medium text-slate-600">Workspace</h1>
+  <main class="mx-auto max-w-[90rem] px-4 py-6 sm:px-8">
+    <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white">
+      <div class="flex flex-wrap items-center gap-3">
+        <button v-if="!loading && !workspaceError" type="button"
+          class="inline-flex items-center justify-center rounded-md p-2 text-slate-700 hover:bg-slate-100"
+          :aria-label="navigatorOpen ? 'Hide navigator' : 'Show navigator'"
+          :title="navigatorOpen ? 'Hide navigator' : 'Show navigator'"
+          :aria-expanded="navigatorOpen" aria-controls="workspace-navigator"
+          @click="navigatorOpen = !navigatorOpen">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" class="size-5">
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <RouterLink to="/" class="font-semibold text-slate-900 hover:underline">Serpentmaster</RouterLink>
+      </div>
+      <h1 class="sr-only">Workspace</h1>
+      <button v-if="currentPage" type="button"
+        class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 hover:bg-slate-100"
+        :aria-label="outlineOpen ? 'Hide table of contents' : 'Show table of contents'"
+        :title="outlineOpen ? 'Hide table of contents' : 'Show table of contents'"
+        :aria-expanded="outlineOpen" aria-controls="page-outline" @click="outlineOpen = !outlineOpen">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+          stroke-linecap="round" class="size-5">
+          <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+        </svg>
+      </button>
     </header>
 
     <p v-if="loading" class="mt-6 text-slate-600" role="status">Loading workspace…</p>
@@ -148,56 +197,81 @@ function updatePage(page: Page) {
       <RouterLink v-if="signedOut" to="/" class="mt-2 inline-block underline">Sign in</RouterLink>
     </div>
 
-    <div v-else class="grid gap-6 py-4 md:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside class="space-y-5 rounded-xl bg-slate-50 p-4 md:self-start" aria-label="Workspace navigation">
-        <div>
-          <h2 class="text-sm font-semibold">Folders</h2>
-          <ul class="mt-2 max-h-64 overflow-auto text-sm">
-            <li>
-              <button type="button" class="workspace-item" :aria-pressed="activeFolder === null"
-                :disabled="busy" @click="activeFolder = null">Workspace root</button>
-            </li>
-            <li v-for="{ folder, depth, path } in folderRows" :key="folder.id">
-              <button type="button" class="workspace-item" :aria-pressed="activeFolder === folder.id"
-                :style="{ paddingInlineStart: `${0.5 + Math.min(depth + 1, 6) * 0.6}rem` }"
-                :title="path" :disabled="busy" @click="activeFolder = folder.id">{{ folder.name }}</button>
-            </li>
-          </ul>
+    <div v-else class="workspace-layout py-4"
+      :class="{ 'navigator-open': navigatorOpen, 'outline-open': outlineOpen }">
+      <div id="workspace-navigator" class="workspace-pane navigator-pane" :class="{ 'pane-open': navigatorOpen }"
+        :inert="!navigatorOpen" :aria-hidden="!navigatorOpen">
+        <div class="min-h-0 min-w-0 overflow-hidden">
+          <aside class="space-y-5 rounded-xl bg-slate-50 p-4" aria-label="Workspace navigation">
+            <div>
+              <h2 class="text-sm font-semibold">Folders</h2>
+              <ul class="mt-2 max-h-64 overflow-auto text-sm">
+                <li>
+                  <button type="button" class="workspace-item" :aria-pressed="activeFolder === null"
+                    :disabled="busy" @click="activeFolder = null">Workspace root</button>
+                </li>
+                <li v-for="{ folder, depth, path } in folderRows" :key="folder.id">
+                  <button type="button" class="workspace-item" :aria-pressed="activeFolder === folder.id"
+                    :style="{ paddingInlineStart: `${0.5 + Math.min(depth + 1, 6) * 0.6}rem` }"
+                    :title="path" :disabled="busy" @click="activeFolder = folder.id">{{ folder.name }}</button>
+                </li>
+              </ul>
+            </div>
+
+            <nav aria-label="Pages">
+              <h2 class="text-sm font-semibold">Pages</h2>
+              <p v-if="visiblePages.length === 0" class="mt-2 text-sm text-slate-600">No pages here yet.</p>
+              <ul v-else class="mt-2 max-h-64 overflow-auto text-sm">
+                <li v-for="page in visiblePages" :key="page.id">
+                  <RouterLink :to="{ name: 'workspace', params: { pageId: page.id } }" class="workspace-item">
+                    {{ page.title }}
+                  </RouterLink>
+                </li>
+              </ul>
+            </nav>
+
+            <div class="flex flex-wrap gap-2 text-sm">
+              <button type="button" class="workspace-button" :disabled="busy" @click="openCreate('folder')">New folder</button>
+              <button type="button" class="workspace-button" :disabled="busy" @click="openCreate('page')">New page</button>
+            </div>
+            <form v-if="creating" class="space-y-2 text-sm" @submit.prevent="create">
+              <label for="workspace-name" class="block font-medium">{{ creating === 'folder' ? 'Folder name' : 'Page title' }}</label>
+              <input id="workspace-name" v-model="name" required maxlength="120" :disabled="busy"
+                class="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5">
+              <p v-if="createError" class="text-red-800" role="alert">{{ createError }}</p>
+              <div class="flex gap-2">
+                <button type="submit" class="workspace-button bg-slate-900 text-white" :disabled="busy || !name.trim()">Create</button>
+                <button type="button" class="px-2" :disabled="busy" @click="creating = null">Cancel</button>
+              </div>
+            </form>
+          </aside>
         </div>
+      </div>
 
-        <nav aria-label="Pages">
-          <h2 class="text-sm font-semibold">Pages</h2>
-          <p v-if="visiblePages.length === 0" class="mt-2 text-sm text-slate-600">No pages here yet.</p>
-          <ul v-else class="mt-2 max-h-64 overflow-auto text-sm">
-            <li v-for="page in visiblePages" :key="page.id">
-              <RouterLink :to="{ name: 'workspace', params: { pageId: page.id } }" class="workspace-item">
-                {{ page.title }}
-              </RouterLink>
-            </li>
-          </ul>
-        </nav>
-
-        <div class="flex flex-wrap gap-2 text-sm">
-          <button type="button" class="workspace-button" :disabled="busy" @click="openCreate('folder')">New folder</button>
-          <button type="button" class="workspace-button" :disabled="busy" @click="openCreate('page')">New page</button>
+      <div id="page-outline" class="workspace-pane outline-pane" :class="{ 'pane-open': outlineOpen }"
+        :inert="!outlineOpen" :aria-hidden="!outlineOpen">
+        <div class="min-h-0 min-w-0 overflow-hidden">
+          <nav ref="outlineContents" aria-labelledby="outline-heading"
+            class="max-h-[75vh] overflow-auto rounded-xl bg-slate-50 p-4">
+            <h2 id="outline-heading" class="text-sm font-semibold">Table of contents</h2>
+            <p v-if="headings.length === 0" class="mt-2 text-sm text-slate-600">No headings on this page.</p>
+            <ol v-else class="mt-2 space-y-0.5 text-sm">
+              <li v-for="heading in headings" :key="heading.id">
+                <a :href="`#${encodeURIComponent(heading.id)}`"
+                  class="block break-words rounded px-2 py-1 hover:bg-slate-200"
+                  :aria-current="activeHeading === heading.id ? 'location' : undefined"
+                  :style="{ marginInlineStart: `${(heading.level - 1) * 0.5}rem` }">{{ heading.title }}</a>
+              </li>
+            </ol>
+          </nav>
         </div>
-        <form v-if="creating" class="space-y-2 text-sm" @submit.prevent="create">
-          <label for="workspace-name" class="block font-medium">{{ creating === 'folder' ? 'Folder name' : 'Page title' }}</label>
-          <input id="workspace-name" v-model="name" required maxlength="120" :disabled="busy"
-            class="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5">
-          <p v-if="createError" class="text-red-800" role="alert">{{ createError }}</p>
-          <div class="flex gap-2">
-            <button type="submit" class="workspace-button bg-slate-900 text-white" :disabled="busy || !name.trim()">Create</button>
-            <button type="button" class="px-2" :disabled="busy" @click="creating = null">Cancel</button>
-          </div>
-        </form>
-      </aside>
+      </div>
 
-      <section class="min-w-0" aria-label="Page">
+      <section class="workspace-page min-w-0" aria-label="Page">
         <p v-if="loadingPage" class="p-4 text-slate-600" role="status">Opening page…</p>
         <p v-else-if="pageError" class="p-4 text-red-800" role="alert">{{ pageError }}</p>
         <Editor v-else-if="currentPage" :key="currentPage.id" :page="currentPage" :folders="folderRows"
-          @saved="updatePage" />
+          @headings="headings = $event" @active-heading="activeHeading = $event" @saved="updatePage" />
         <p v-else class="p-4 text-slate-600">Create a page or select one to start writing.</p>
       </section>
     </div>
@@ -206,6 +280,100 @@ function updatePage(page: Page) {
 
 <style scoped>
 @reference "./style.css";
+
+.workspace-layout {
+  display: grid;
+  grid-template-areas: "navigator" "outline" "page";
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: center;
+  align-items: start;
+}
+
+.workspace-page {
+  grid-area: page;
+}
+
+.navigator-pane {
+  grid-area: navigator;
+}
+
+.outline-pane {
+  grid-area: outline;
+}
+
+.workspace-pane {
+  display: grid;
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0;
+  transition: grid-template-rows 200ms ease, opacity 160ms ease;
+}
+
+.workspace-pane.pane-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.workspace-pane > div > :first-child {
+  margin-block-end: 1rem;
+}
+
+.outline-pane [aria-current="location"] {
+  @apply bg-slate-200 font-semibold text-slate-950;
+}
+
+@media (min-width: 64rem) {
+  .workspace-layout {
+    --pane-width: clamp(12rem, 19vw, 15rem);
+    --navigator-width: 0rem;
+    --outline-width: 0rem;
+    grid-template-areas: "navigator page outline";
+    grid-template-columns: var(--navigator-width) minmax(0, 1fr) var(--outline-width);
+    transition: grid-template-columns 200ms ease;
+  }
+
+  .workspace-layout.navigator-open {
+    --navigator-width: var(--pane-width);
+  }
+
+  .workspace-layout.outline-open {
+    --outline-width: var(--pane-width);
+  }
+
+  .workspace-pane,
+  .workspace-pane.pane-open {
+    position: sticky;
+    top: 5rem;
+    grid-template-rows: 1fr;
+    overflow: hidden;
+    transition: opacity 160ms ease;
+  }
+
+  .workspace-pane > div {
+    width: var(--pane-width);
+  }
+
+  .navigator-pane > div {
+    padding-inline-end: 1.5rem;
+  }
+
+  .outline-pane > div {
+    padding-inline-start: 1.5rem;
+  }
+
+  .workspace-pane > div > :first-child {
+    margin-block-end: 0;
+    max-height: calc(100vh - 6rem);
+    overflow: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-layout,
+  .workspace-pane {
+    transition: none;
+  }
+}
 
 .workspace-item {
   @apply block w-full truncate rounded-md px-2 py-1.5 text-left hover:bg-slate-200;
