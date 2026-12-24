@@ -121,7 +121,7 @@ function receivePreview(event: Event) {
     <div v-if="url && !changing && (!monster || editing || !snapshot)" class="flex flex-wrap items-center gap-3">
       <a v-if="!monster" class="min-w-0 flex-auto break-all underline" :class="{ capitalize: !preview }" :href="url" target="_blank" rel="noopener noreferrer"
         :title="url">{{ preview?.title || title }} ↗</a>
-      <button v-if="editing || !snapshot" type="button" class="rounded-md bg-red-700 px-3 py-2 text-sm text-white"
+      <button v-if="editing || !snapshot" type="button" class="beyond-primary"
         :key="url + editing" :data-beyond-preview="url" :disabled="loading"
         @click="requestPreview" @beyond-result="receivePreview">
         {{ loading ? 'Loading…' : preview ? 'Refresh' : 'Show inline' }}
@@ -131,7 +131,7 @@ function receivePreview(event: Event) {
     <form v-else-if="editing" class="flex flex-wrap items-center gap-3" @submit.prevent="save">
       <input v-model="input" class="min-w-0 flex-1 rounded-md border px-3 py-2"
         aria-label="D&D Beyond URL" placeholder="Paste a D&D Beyond URL" @input="invalid = false">
-      <button type="submit" class="rounded-md bg-red-700 px-3 py-2 text-white">{{ url ? 'Update link' : 'Add link' }}</button>
+      <button type="submit" class="beyond-primary">{{ url ? 'Update link' : 'Add link' }}</button>
       <button v-if="url" type="button" @click="reset">Cancel</button>
       <span v-if="invalid" role="alert" class="w-full text-sm">Enter an HTTPS link to www.dndbeyond.com.</span>
     </form>
@@ -172,5 +172,16 @@ function receivePreview(event: Event) {
   cursor: pointer;
 }
 .milkdown .beyond button:hover { background: #8883; }
+.milkdown .beyond button.beyond-primary {
+  background: var(--crepe-color-inverse);
+  color: var(--crepe-color-on-inverse);
+}
+.milkdown .beyond button.beyond-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--crepe-color-inverse) 85%, var(--crepe-color-on-inverse));
+}
+.milkdown .beyond button.beyond-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 .milkdown .beyond.loaded > .flex { justify-content: flex-end; margin-top: 8px; }
 </style>

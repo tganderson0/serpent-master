@@ -39,6 +39,9 @@ export function monsterCombatStats(body: string) {
   const stats = rows.filter(row => row.kind === 'stat')
   const armor = stats.find(row => /^(AC|Armor Class)$/i.test(row.label))
   const health = stats.find(row => /^(HP|Hit Points)$/i.test(row.label))?.value
+  const challenge = stats.find(row => /^(CR|Challenge)$/i.test(row.label))?.value
+  const xp = challenge?.match(/\(\s*(?:XP\s+([\d,]+)|([\d,]+)\s+XP)\b/i)
+  const experience = Number((xp?.[1] ?? xp?.[2])?.replaceAll(',', ''))
   const initiative = stats.find(row => /^Initiative$/i.test(row.label))?.value ?? armor?.initiative
   const dex = body.match(/^\s*DEX\s+(\d+)\s+\(?\s*([+−-]?\d+)\s*\)?(?:[ \t]+[+−-]?\d+)?[ \t]*$/im)
   const dexModifier = dex && Number(dex[2].replace('−', '-'))
@@ -52,6 +55,7 @@ export function monsterCombatStats(body: string) {
   return {
     ac: leadingNumber(armor?.value),
     averageHp: leadingNumber(health),
+    xp: Number.isSafeInteger(experience) ? experience : null,
     initiativeModifier: initiativeModifier === undefined ? dexModifier : Number(initiativeModifier),
     hpDice: hpDice && validDice ? { count, sides, modifier, label: hpDice[0].slice(1, -1).trim() } : null,
   }

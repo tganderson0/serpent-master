@@ -55,6 +55,10 @@ const parsed = computed(() => parseEncounter(props.recipe, props.monsters))
 const counts = computed(() => parsed.value.quantities)
 const total = computed(() => Object.values(counts.value).reduce((sum, count) => sum + count, 0))
 const selected = computed(() => sources.value.filter(source => counts.value[source.url]))
+const totalXp = computed(() => {
+  if (parsed.value.errors.length || selected.value.some(source => source.stats.xp === null)) return null
+  return selected.value.reduce((sum, source) => sum + counts.value[source.url] * (source.stats.xp ?? 0), 0)
+})
 const missing = computed(() => Object.keys(counts.value).filter(url => !sources.value.some(source => source.url === url)))
 const canRoll = computed(() => !props.editing && total.value > 0 && !parsed.value.errors.length)
 const selectionError = ref('')
@@ -136,7 +140,10 @@ function setHp(member: Combatant, event: Event) {
   <section aria-label="Encounter" class="encounter">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <strong class="text-lg">Encounter</strong>
-      <span class="text-sm tabular-nums" aria-live="polite">{{ total }} {{ total === 1 ? 'monster' : 'monsters' }}<template v-if="!editing && players.length"> · {{ players.length }} {{ players.length === 1 ? 'player' : 'players' }}</template></span>
+      <span class="text-sm tabular-nums" aria-live="polite">
+        {{ total }} {{ total === 1 ? 'monster' : 'monsters' }} · Total XP {{ totalXp?.toLocaleString() ?? 'unavailable' }}
+        <template v-if="!editing && players.length"> · {{ players.length }} {{ players.length === 1 ? 'player' : 'players' }}</template>
+      </span>
     </div>
     <div v-if="!sources.length" class="text-sm">
       Add a D&amp;D Beyond monster to this page and choose Show inline in Edit mode.
