@@ -36,6 +36,49 @@ function linkedText(element, section, links, offset = 0, title = '') {
   return title && text.startsWith(title + '\n') ? text.slice(title.length + 1) : text
 }
 
+function readClass(links) {
+  const content = document.querySelector('.static-container-details > .content-container')
+  const classBlocks = []
+  let body = ''
+  function capture(element, separator = '\n\n') {
+    const start = body ? body.length + separator.length : 0
+    const text = linkedText(element, 'body', links, start)
+    if (text) body += (body ? separator : '') + text
+    return { start: text ? start : body.length, length: text.length }
+  }
+  function visit(block) {
+    if (block.matches('h1, .content-image, .create-character-button') || !block.getClientRects().length) return
+    if (block.matches('.subitems-list-details, .subitems-list-details-item, hgroup')) {
+      for (const child of block.children) visit(child)
+    } else if (block.tagName === 'TABLE') {
+      const caption = capture(block.caption)
+      const rows = Array.from(block.rows).filter(row => row.getClientRects().length).map(row => ({
+        head: row.parentElement.tagName === 'THEAD',
+        cells: Array.from(row.cells).filter(cell => cell.getClientRects().length).map((cell, index) => ({
+          ...capture(cell, index ? '\t' : '\n'),
+          header: cell.tagName === 'TH',
+          colspan: cell.colSpan,
+          rowspan: cell.rowSpan,
+        })),
+      })).filter(row => row.cells.length)
+      if (rows.length) classBlocks.push({ kind: 'table', caption, rows })
+    } else if (block.matches('ul, ol')) {
+      const items = Array.from(block.children).filter(item => item.getClientRects().length)
+        .map(item => capture(item)).filter(item => item.length)
+      if (items.length) classBlocks.push({ kind: 'list', ordered: block.tagName === 'OL', items })
+    } else {
+      const range = capture(block)
+      if (!range.length) return
+      const level = /^H([2-6])$/.exec(block.tagName)
+      classBlocks.push(level
+        ? { kind: 'heading', level: Math.min(6, Number(level[1]) + 1), ...range }
+        : { kind: 'paragraph', ...range })
+    }
+  }
+  for (const block of content?.children || []) visit(block)
+  return { body, classBlocks }
+}
+
 function readReference({ kind, id }) {
   const [, category, slug] = location.pathname.split('/')
   if (category !== kind || slug?.split('-')[0] !== id) {
@@ -56,6 +99,7 @@ function readReference({ kind, id }) {
     return value
   }
   let body = ''
+  let classBlocks
   if (kind === 'spells') {
     for (const item of document.querySelectorAll('.ddb-statblock-spell .ddb-statblock-item')) {
       const label = item.querySelector('.ddb-statblock-item-label')?.innerText.trim()
@@ -71,6 +115,10 @@ function readReference({ kind, id }) {
     body = read('.item-details .more-info-content', 'body')
   } else if (kind === 'monsters') {
     body = linkedText(document.querySelector('.mon-stat-block, .mon-stat-block-2024'), 'body', links, 0, title)
+  } else if (kind === 'classes') {
+    const classReference = readClass(links)
+    body = classReference.body
+    classBlocks = classReference.classBlocks
   }
   if (!title || !body) {
     return { error: 'No readable reference found. Check your access or the page layout in the opened tab.' }
@@ -82,7 +130,7 @@ function readReference({ kind, id }) {
     const source = read('.monster-details .monster-source', 'source')
     return { title, fields, body, lore, habitat, treasure, source, links }
   }
-  return { title, fields, body, links }
+  return { title, fields, body, links, ...(classBlocks?.length && { classBlocks }) }
 }
 
 // Capture only the reference illustration already accessible in the source tab.

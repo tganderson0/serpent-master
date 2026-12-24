@@ -17,7 +17,25 @@ export interface ReferenceLink {
   href: string
 }
 
+interface TextRange {
+  start: number
+  length: number
+}
+
+interface ClassTableCell extends TextRange {
+  header: boolean
+  colspan: number
+  rowspan: number
+}
+
+type ClassBlock =
+  | ({ kind: 'heading', level: number } & TextRange)
+  | ({ kind: 'paragraph' } & TextRange)
+  | { kind: 'list', ordered: boolean, items: TextRange[] }
+  | { kind: 'table', caption: TextRange, rows: { head: boolean, cells: ClassTableCell[] }[] }
+
 export interface BeyondPreview {
+  classBlocks?: ClassBlock[]
   links?: ReferenceLink[]
   title: string
   fields: { label: string, value: string }[]
@@ -27,6 +45,65 @@ export interface BeyondPreview {
   habitat?: string
   treasure?: string
   source?: string
+}
+
+function readClassBlocks(value: unknown, bodyLength: number): ClassBlock[] | undefined {
+  if (!Array.isArray(value) || !value.length) return
+  const range = (value: Partial<TextRange> | null | undefined): TextRange | undefined => {
+    const { start, length } = value ?? {}
+    if (typeof start !== 'number' || typeof length !== 'number'
+      || !Number.isSafeInteger(start) || !Number.isSafeInteger(length)
+      || start < 0 || length < 0 || start + length > bodyLength) return
+    return { start, length }
+  }
+  const blocks: ClassBlock[] = []
+  for (const block of value) {
+    switch (block?.kind) {
+      case 'heading':
+      case 'paragraph': {
+        const text = range(block)
+        if (!text?.length) return
+        if (block.kind === 'paragraph') blocks.push({ kind: 'paragraph', ...text })
+        else {
+          if (![3, 4, 5, 6].includes(block.level)) return
+          blocks.push({ kind: 'heading', level: block.level, ...text })
+        }
+        break
+      }
+      case 'list': {
+        if (!Array.isArray(block.items) || !block.items.length || typeof block.ordered !== 'boolean') return
+        const items = []
+        for (const item of block.items) {
+          const text = range(item)
+          if (!text?.length) return
+          items.push(text)
+        }
+        blocks.push({ kind: 'list', ordered: block.ordered, items })
+        break
+      }
+      case 'table': {
+        const caption = range(block.caption)
+        if (!caption || !Array.isArray(block.rows) || !block.rows.length) return
+        const rows = []
+        for (const row of block.rows) {
+          if (typeof row?.head !== 'boolean' || !Array.isArray(row.cells) || !row.cells.length) return
+          const cells = []
+          for (const cell of row.cells) {
+            const text = range(cell)
+            if (!text || typeof cell.header !== 'boolean'
+              || !Number.isInteger(cell.colspan) || cell.colspan < 1 || cell.colspan > 1000
+              || !Number.isInteger(cell.rowspan) || cell.rowspan < 0 || cell.rowspan > 65534) return
+            cells.push({ ...text, header: cell.header, colspan: cell.colspan, rowspan: cell.rowspan })
+          }
+          rows.push({ head: row.head, cells })
+        }
+        blocks.push({ kind: 'table', caption, rows })
+        break
+      }
+      default: return
+    }
+  }
+  return blocks
 }
 
 export function localArtwork(image: unknown): image is string {
@@ -46,6 +123,8 @@ export function readPreview(value: unknown): BeyondPreview | undefined {
     fields.push({ label: field.label, value: field.value })
   }
   const result: BeyondPreview = { title: card.title, body: card.body, fields }
+  const classBlocks = readClassBlocks(card.classBlocks, card.body.length)
+  if (classBlocks) result.classBlocks = classBlocks
   if (localArtwork(card.image)) result.image = card.image
   // Retain legacy URLs as metadata only. They are never rendered.
   else if (typeof card.image === 'string' && /^https:\/\/(www|media)\.dndbeyond\.com\/avatars\//.test(card.image)) {

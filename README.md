@@ -57,7 +57,7 @@ Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run `TestAuth
 
 ## D&D Beyond references
 
-The optional **Serpentmaster References** Safari extension shows spell, monster, and magic item text inside a page. It uses your existing D&D Beyond session in Safari. You can always open a reference by clicking its title, even without the extension.
+The optional **Serpentmaster References** Safari extension shows spell, monster, magic item, and class text inside a page. It uses your existing D&D Beyond session in Safari. You can always open a reference by clicking its title, even without the extension.
 
 ### Install locally on macOS
 
@@ -83,6 +83,8 @@ A local ad hoc build verifies compilation only. Safari resets permission to run 
 1. In Edit mode, choose **D&D Beyond** from the block menu, paste `https://www.dndbeyond.com/spells/2102-fireball`, click **Add link**, then click **Show inline** while still editing.
 2. Wait for the spell fields and description to appear, then click **Save and continue editing** or **Save & publish**. You can close the D&D Beyond tab. Reopen the page in any browser to verify that the card appears without the extension.
 3. **Refresh** in Edit mode fetches a replacement snapshot. Save the page to keep it. Changing the URL clears the previous snapshot. **Show inline** in View mode is temporary.
+
+To test class imports, use the [Barbarian class detail link](https://www.dndbeyond.com/classes/2190875-barbarian) in the same flow. The card includes formatted tables, headings, and lists for the class content visible in your Safari session. To format an existing class card, reload the updated Safari extension, click **Refresh** in Edit mode, and save the page.
 
 Saving a snapshot includes the reference text, fields, and available monster details in the page’s Markdown and its downloads. Anyone with access to the page or export can read them. The extension uses your browser session and does not request cookies. The extension compresses available monster and magic item artwork into the snapshot. The editor converts artwork to WebP locally, preserving transparency and keeping the original when it is smaller. Conversion runs only on newly captured or refreshed artwork. To replace a previously flattened JPEG, refresh the card in Edit mode and save the page again. Inline D&D Beyond links open in a new tab. Opening a saved card makes no requests to D&D Beyond. Refresh and save older cards once to capture their links. For older snapshots, click **Refresh** in Edit mode, then save the page to embed the artwork. Markdown imports and saved pages have a 16 MiB limit including embedded artwork. Use only a trusted editor instance and avoid private invitation links.
 

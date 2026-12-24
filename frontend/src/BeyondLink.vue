@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ReferenceText from './ReferenceText.vue'
+import ClassReference from './ClassReference.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import MonsterCard from './MonsterCard.vue'
 import { beyondUrl, localArtwork, readPreview, type BeyondPreview } from './dndbeyond'
@@ -150,7 +151,8 @@ function receivePreview(event: Event) {
           <dd><ReferenceText :text="field.value" :links="preview.links" :section="'field' + index" /></dd>
         </div>
       </dl>
-      <div class="whitespace-pre-wrap break-words leading-relaxed"><ReferenceText :text="preview.body" :links="preview.links" /></div>
+      <ClassReference v-if="preview.classBlocks" :card="preview" />
+      <div v-else class="whitespace-pre-wrap break-words leading-relaxed"><ReferenceText :text="preview.body" :links="preview.links" /></div>
     </div>
   </section>
 </template>

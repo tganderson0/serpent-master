@@ -13,7 +13,8 @@
       "matches": [
         "https://www.dndbeyond.com/spells/*",
         "https://www.dndbeyond.com/monsters/*",
-        "https://www.dndbeyond.com/magic-items/*"
+        "https://www.dndbeyond.com/magic-items/*",
+        "https://www.dndbeyond.com/classes/*"
       ],
       "js": ["reference.js"]
     }
