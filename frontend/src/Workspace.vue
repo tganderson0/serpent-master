@@ -134,6 +134,8 @@ const activeHeading = ref<string | null>(null)
 const outlineContents = ref<HTMLElement>()
 const activeFolder = ref<string | null>(null)
 const currentPage = ref<Page | null>(null)
+const initiallyEditing = ref(false)
+let newlyCreatedPageId: string | undefined
 const loading = ref(true)
 const loadingPage = ref(false)
 const signedOut = ref(false)
@@ -188,6 +190,91 @@ const folderRows = computed(() => {
   visit(null, '')
   return rows
 })
+
+const searchDialog = ref<HTMLDialogElement>()
+const searchInput = ref<HTMLInputElement>()
+const searchQuery = ref('')
+const searchIndex = ref(0)
+const searchAvailable = computed(() => !loading.value && !signedOut.value && !workspaceError.value)
+const searchItems = computed(() => {
+  const paths = new Map(folderRows.value.map(({ folder, path }) => [folder.id, path]))
+  function location(parent: string | null, archived: boolean) {
+    if (archived) return 'Archive'
+    return (parent && paths.get(parent)) || 'Workspace'
+  }
+  function pageItem(page: PageSummary, archived: boolean) {
+    return { id: page.id, kind: 'page' as const, label: page.title, archived, path: location(page.folder_id, archived) }
+  }
+  return [
+    ...folders.value.map(folder => ({
+      id: folder.id, kind: 'folder' as const, label: folder.name, archived: folder.archived,
+      path: location(folder.parent_id, folder.archived),
+    })),
+    ...pages.value.map(page => pageItem(page, false)),
+    ...archivedPages.value.map(page => pageItem(page, true)),
+  ].map(item => ({ ...item, normalized: item.label.toLowerCase() }))
+})
+const searchResults = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return []
+  return searchItems.value.filter(item => item.normalized.includes(query)).sort((a, b) =>
+    Number(b.normalized.startsWith(query)) - Number(a.normalized.startsWith(query)) ||
+    a.label.localeCompare(b.label) || a.path.localeCompare(b.path))
+})
+const selectedSearchResult = computed(() => searchResults.value[searchIndex.value])
+function searchResultId(item: (typeof searchItems.value)[number]) {
+  return `workspace-search-${item.kind}-${item.id}`
+}
+
+watch(searchQuery, () => { searchIndex.value = 0 })
+watch(selectedSearchResult, (item) => {
+  if (item && searchDialog.value?.open) {
+    document.getElementById(searchResultId(item))?.scrollIntoView({ block: 'nearest' })
+  }
+}, { flush: 'post' })
+
+function openSearch() {
+  const dialog = searchDialog.value
+  if (!searchAvailable.value || !dialog || dialog.open) return
+  searchQuery.value = ''
+  searchIndex.value = 0
+  dialog.showModal()
+  searchInput.value?.focus()
+}
+
+function searchShortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) ||
+    event.key.toLowerCase() !== 'k' || !searchAvailable.value ||
+    document.querySelector('dialog[open]:not(#workspace-search)')) return
+  event.preventDefault()
+  event.stopPropagation()
+  openSearch()
+}
+
+function moveSearchSelection(delta: number) {
+  const length = searchResults.value.length
+  if (length) searchIndex.value = (searchIndex.value + delta + length) % length
+}
+
+async function openSearchResult(item = selectedSearchResult.value) {
+  if (!item) return
+  searchDialog.value?.close()
+  if (item.kind === 'page') {
+    await router.push({ name: 'workspace', params: { pageId: item.id } })
+    return
+  }
+  navigatorOpen.value = true
+  archiveOpen.value = item.archived
+  if (item.archived) {
+    const folder = folders.value.find(folder => folder.id === item.id)
+    if (folder) openFolderActions(folder)
+  } else {
+    createMenuOpen.value = false
+    selectFolder(item.id)
+    await nextTick()
+    document.getElementById(`workspace-folder-${item.id}`)?.scrollIntoView({ block: 'nearest' })
+  }
+}
 
 const navigationRows = computed(() => {
   const rows: (NavigationItem & { depth: number })[] = []
@@ -391,6 +478,7 @@ async function dropItem(event: DragEvent, target: DropTarget) {
 
 const workspaceRequest = new AbortController()
 onMounted(async () => {
+  window.addEventListener('keydown', searchShortcut, true)
   try {
     const workspace = await loadWorkspace(workspaceRequest.signal)
     applyWorkspace(workspace)
@@ -403,6 +491,7 @@ onMounted(async () => {
   }
 })
 onScopeDispose(() => {
+  window.removeEventListener('keydown', searchShortcut, true)
   cancelFolderExpansion()
   workspaceRequest.abort()
 })
@@ -435,6 +524,8 @@ watch([pageId, loading, workspaceError], async ([id, pending, error], _, onClean
     return
   }
 
+  initiallyEditing.value = id === newlyCreatedPageId
+  newlyCreatedPageId = undefined
   const request = new AbortController()
   onCleanup(() => request.abort())
   currentPage.value = null
@@ -481,7 +572,12 @@ async function create() {
     } else {
       const page = await createPage({ title: name.value, folder_id: parent })
       upsertPage(page)
-      await router.push({ name: 'workspace', params: { pageId: page.id } })
+      newlyCreatedPageId = page.id
+      try {
+        await router.push({ name: 'workspace', params: { pageId: page.id } })
+      } finally {
+        if (pageId.value !== page.id) newlyCreatedPageId = undefined
+      }
     }
     creating.value = null
   } catch (cause) {
@@ -621,6 +717,15 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
       </div>
       <h1 class="sr-only">Workspace</h1>
       <div class="flex items-center gap-2">
+        <button v-if="searchAvailable" type="button" aria-label="Search workspace" aria-haspopup="dialog"
+          aria-controls="workspace-search" aria-keyshortcuts="Meta+K Control+K" title="Search workspace (⌘K / Ctrl+K)"
+          class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          @click="openSearch">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" class="size-5">
+            <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+          </svg>
+        </button>
         <RouterLink v-if="!loading && !signedOut" :to="{ name: 'settings' }"
           aria-label="Settings" title="Settings"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -730,6 +835,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                 <p v-if="!navigationRows.length" class="px-2 py-1.5 text-sm text-slate-600 dark:text-slate-400">No folders or pages yet.</p>
                 <ul v-else class="space-y-0.5 text-sm">
                   <li v-for="row in navigationRows" :key="`${row.kind}:${row.id}`"
+                    :id="row.kind === 'folder' ? `workspace-folder-${row.id}` : undefined"
                     class="flex min-w-0 items-stretch rounded-md"
                     :class="[dropClass(row.id), {
                       'opacity-40': dragged?.id === row.id,
@@ -822,12 +928,46 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <p v-if="loadingPage" class="p-4 text-slate-600 dark:text-slate-400" role="status">Opening page…</p>
         <p v-else-if="pageError" class="p-4 text-red-800 dark:text-red-300" role="alert">{{ pageError }}</p>
         <Editor v-else-if="currentPage" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
-          :folders="folderRows" :pages="pages" :page-action-busy="pageActionBusy || busy || reordering" :moving-page="reordering"
+          :folders="folderRows" :pages="pages" :initially-editing="initiallyEditing" :page-action-busy="pageActionBusy || busy || reordering" :moving-page="reordering"
           @headings="headings = $event" @active-heading="activeHeading = $event"
           @saved="updatePage" @page-action="changePage" />
         <p v-else class="p-4 text-slate-600 dark:text-slate-400">Create a page or select one to start writing.</p>
       </section>
     </div>
+    <dialog id="workspace-search" ref="searchDialog" aria-label="Search workspace" @click.self="searchDialog?.close()"
+      class="mx-auto mt-[min(16vh,8rem)] w-[calc(100%_-_2rem)] max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      <form class="flex items-center gap-3 px-4 py-3" @submit.prevent="openSearchResult()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+          stroke-linecap="round" class="size-5 shrink-0 text-slate-500 dark:text-slate-400">
+          <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+        </svg>
+        <input ref="searchInput" v-model="searchQuery" autofocus role="combobox" aria-label="Search folder names and page titles"
+          aria-controls="workspace-search-results" :aria-expanded="searchResults.length > 0"
+          :aria-activedescendant="selectedSearchResult && searchResultId(selectedSearchResult)"
+          autocomplete="off" placeholder="Search folders and pages…"
+          class="min-w-0 flex-1 bg-transparent py-1.5 text-lg outline-none"
+          @keydown.down.prevent="moveSearchSelection(1)" @keydown.up.prevent="moveSearchSelection(-1)">
+        <button type="button" aria-label="Close search" title="Close search (Esc)"
+          class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          @click="searchDialog?.close()">Esc</button>
+      </form>
+      <ul v-show="searchResults.length" id="workspace-search-results" role="listbox" aria-label="Search results"
+        class="max-h-[min(55dvh,28rem)] overflow-y-auto border-t border-slate-200 p-2 dark:border-slate-800">
+        <li v-for="(item, index) in searchResults" :id="searchResultId(item)" :key="searchResultId(item)"
+          role="option" :aria-selected="index === searchIndex"
+          class="cursor-pointer rounded-lg px-3 py-2 aria-selected:bg-slate-100 dark:aria-selected:bg-slate-800"
+          @mousemove="searchIndex = index" @mousedown.prevent @click="openSearchResult(item)">
+          <span class="block truncate text-sm font-medium">{{ item.label }}</span>
+          <span class="block truncate text-xs text-slate-600 dark:text-slate-400">
+            {{ item.kind === 'folder' ? 'Folder' : 'Page' }} · {{ item.path }}
+          </span>
+        </li>
+      </ul>
+      <p v-if="searchQuery.trim() && !searchResults.length" role="status"
+        class="border-t border-slate-200 px-4 py-5 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
+        No matching folders or pages.
+      </p>
+    </dialog>
     <dialog ref="folderActions" aria-labelledby="folder-actions-title" @click.self="folderActions?.close()"
       class="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
       <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
@@ -932,7 +1072,15 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
     content: "";
     position: absolute;
     inset-block: 0;
-    @apply rounded-xl bg-slate-50 dark:bg-slate-900;
+    @apply rounded-xl bg-slate-50;
+  }
+
+  .workspace-pane {
+    @variant dark {
+      &::before {
+        @apply bg-slate-900;
+      }
+    }
   }
 
   .navigator-pane::before {

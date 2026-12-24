@@ -57,6 +57,7 @@ const allowListSpreadStrings: Parameters<typeof listItemSchema.extendSchema>[0] 
 const props = defineProps<{
   page: Page
   pages: PageSummary[]
+  initiallyEditing?: boolean
   pageActionBusy?: boolean
   movingPage?: boolean
   folders: { folder: Folder; path: string }[]
@@ -93,6 +94,9 @@ const pageActionsButton = ref<HTMLButtonElement>()
 const pageActionsDialog = ref<HTMLDialogElement>()
 const ready = ref(false)
 const editing = ref(false)
+const publishing = ref(false)
+const saveNotice = ref('')
+let saveNoticeTimer: number | undefined
 const error = ref('')
 let editor: Crepe | undefined
 let initialization: Promise<unknown> | undefined
@@ -104,6 +108,10 @@ const dirty = computed(() =>
   title.value !== baseline.value.title ||
   (folderId.value || null) !== baseline.value.folder_id ||
   markdown.value.trimEnd() !== baseline.value.markdown.trimEnd(),
+)
+const canSaveEdits = computed(() =>
+  editing.value && ready.value && dirty.value && !busy.value && !opening.value &&
+  !props.movingPage && title.value.trim().length > 0,
 )
 const canToggleViewTasks = computed(() =>
   ready.value && !editing.value && !props.page.archived && !props.pageActionBusy &&
@@ -244,6 +252,7 @@ onBeforeRouteUpdate((to, from) => to.params.pageId === from.params.pageId || con
 
 onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeUnload)
+  window.addEventListener('keydown', handleSaveShortcut, true)
   window.addEventListener('scroll', trackActiveHeading, { passive: true })
   window.addEventListener('resize', trackActiveHeading)
   if (root.value) {
@@ -351,13 +360,16 @@ onMounted(async () => {
     markdown.value = editor.getMarkdown()
     baseline.value = { ...props.page, markdown: markdown.value }
     ready.value = true
+    if (props.initiallyEditing && !props.page.archived) await setEditing(true)
   } catch {
     error.value = 'The editor could not start. Reload the page to try again.'
   }
 })
 
 onBeforeUnmount(() => {
+  window.clearTimeout(saveNoticeTimer)
   window.removeEventListener('beforeunload', warnBeforeUnload)
+  window.removeEventListener('keydown', handleSaveShortcut, true)
   window.removeEventListener('scroll', trackActiveHeading)
   window.removeEventListener('resize', trackActiveHeading)
   documentObserver?.disconnect()
@@ -426,6 +438,30 @@ async function toggleViewTask(event: MouseEvent) {
   })
 }
 
+function handleSaveShortcut(event: KeyboardEvent) {
+  if (!editing.value || event.isComposing || event.altKey || event.shiftKey ||
+    !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
+
+  event.preventDefault()
+  if (!event.repeat) void saveEdits(false)
+}
+
+async function saveEdits(publish: boolean) {
+  if (!canSaveEdits.value) return
+
+  window.clearTimeout(saveNoticeTimer)
+  saveNotice.value = ''
+  publishing.value = publish
+  try {
+    if (!await save()) return
+    if (publish) await setEditing(false)
+    saveNotice.value = 'Page saved successfully.'
+    saveNoticeTimer = window.setTimeout(() => { saveNotice.value = '' }, 4000)
+  } finally {
+    publishing.value = false
+  }
+}
+
 async function save() {
   if (!editor || !ready.value || busy.value || opening.value || props.movingPage || !title.value.trim()) return
 
@@ -486,6 +522,13 @@ function downloadMarkdown() {
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 class="min-w-0 flex-1 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{{ title }}</h2>
         <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
+        <button v-if="!page.archived" type="button" aria-label="Edit page" title="Edit page"
+          class="page-action-icon border border-slate-300 dark:border-slate-600"
+          :disabled="!ready || busy || opening || pageActionBusy" @click="setEditing(true)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
+            <path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
+          </svg>
+        </button>
         <button ref="pageActionsButton" type="button" aria-label="Page actions" aria-haspopup="dialog"
           title="Page actions" class="page-action-icon border border-slate-300 dark:border-slate-600"
           :disabled="pageActionBusy" @click="pageActionsDialog?.showModal()">
@@ -511,13 +554,6 @@ function downloadMarkdown() {
             </form>
           </div>
           <div class="grid gap-1 p-2.5 text-sm">
-            <button v-if="!page.archived" type="button" class="page-action-option"
-              :disabled="!ready || busy" @click="setEditing(true)">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
-                <path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
-              </svg>
-              Edit
-            </button>
             <button type="button" class="page-action-option"
               :disabled="!ready" @click="downloadMarkdown">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
@@ -546,29 +582,56 @@ function downloadMarkdown() {
         </dialog>
       </header>
 
-      <form v-else class="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4" @submit.prevent="save">
+      <form v-else class="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4" @submit.prevent="saveEdits(false)">
         <div class="flex flex-wrap items-end gap-3">
           <label class="min-w-40 flex-1 text-sm font-medium">
             Page title
-            <input v-model="title" required maxlength="120"
+            <input v-model="title" required maxlength="120" :disabled="publishing"
               class="mt-1 block w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5">
           </label>
           <label class="max-w-full text-sm font-medium">
             Folder
-            <select v-model="folderId" class="mt-1 block max-w-60 rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1.5">
+            <select v-model="folderId" :disabled="publishing" class="mt-1 block max-w-60 rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1.5">
               <option value="">Top level</option>
               <option v-for="{ folder, path } in folders" :key="folder.id" :value="folder.id">{{ path }}</option>
             </select>
           </label>
-          <button type="submit" class="rounded-md bg-slate-900 dark:bg-slate-200 px-3 py-1.5 text-sm text-white dark:text-slate-950 disabled:opacity-60"
-            :disabled="!ready || !dirty || busy || opening || movingPage || !title.trim()">{{ busy ? 'Saving…' : 'Save page' }}</button>
         </div>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="button" class="rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm disabled:opacity-60"
-            :disabled="busy || opening" @click="setEditing(false)">View page</button>
+          <button type="button" class="page-edit-icon border-slate-300 dark:border-slate-600"
+            aria-label="View page" title="View page" :disabled="busy || opening" @click="setEditing(false)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
+              <circle cx="12" cy="12" r="2.5" />
+            </svg>
+          </button>
           <input ref="fileInput" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden @change="openMarkdown">
-          <button type="button" class="rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm disabled:opacity-60"
-            :disabled="busy || opening" @click="fileInput?.click()">Open Markdown</button>
+          <button type="button" class="page-edit-icon border-slate-300 dark:border-slate-600"
+            aria-label="Open Markdown" title="Open Markdown" :disabled="busy || opening" @click="fileInput?.click()">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M3 18V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v2M3 18l3-7h16l-3 7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+            </svg>
+          </button>
+          <button type="submit" class="page-edit-icon page-save-button page-save-continue"
+            aria-label="Save and continue editing" aria-keyshortcuts="Meta+S Control+S"
+            title="Save and continue editing (⌘S / Ctrl+S)" :disabled="!canSaveEdits">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z" />
+              <path d="M7 3v5h9V3M7 21v-8h10v8" />
+            </svg>
+          </button>
+          <button type="button" class="page-edit-icon page-save-button page-save-publish"
+            aria-label="Save &amp; publish" title="Save &amp; publish" :disabled="!canSaveEdits" @click="saveEdits(true)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M10 18H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h11l3 3v5M6 2v5h8V2M6 18v-6h5" />
+              <path d="M11 17s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z" />
+              <circle cx="17" cy="17" r="1.25" />
+            </svg>
+          </button>
+          <span role="status" class="text-xs"
+            :class="dirty && !busy ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'">
+            {{ busy ? 'Saving…' : dirty ? 'Unsaved changes' : ready ? 'All changes saved' : '' }}
+          </span>
         </div>
       </form>
       <dialog v-if="editing" ref="pageLinkDialog" aria-labelledby="page-link-title"
@@ -604,9 +667,17 @@ function downloadMarkdown() {
         <p v-else-if="!ready" class="mt-4 text-slate-600 dark:text-slate-400" role="status">Loading editor…</p>
         <p class="sr-only" role="status">{{ linkNotice }}</p>
       </div>
-      <div ref="root" class="document-editor" :class="{ 'view-tasks-enabled': canToggleViewTasks }"
+      <div ref="root" class="document-editor" :inert="publishing" :class="{ 'view-tasks-enabled': canToggleViewTasks }"
         @click.capture="toggleViewTask" />
     </div>
+    <Teleport to="body">
+      <div role="status" class="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex justify-end">
+        <p v-if="saveNotice"
+          class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 shadow-lg dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+          {{ saveNotice }}
+        </p>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -702,6 +773,22 @@ function downloadMarkdown() {
 
 <style scoped>
 @reference "./style.css";
+
+.page-edit-icon {
+  @apply inline-flex size-10 shrink-0 items-center justify-center rounded-md border enabled:cursor-pointer enabled:hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#526852] disabled:cursor-not-allowed disabled:text-slate-500 dark:enabled:hover:bg-slate-800 dark:focus-visible:outline-[#aec1a5] dark:disabled:text-slate-400;
+}
+
+.page-save-button {
+  @apply disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 dark:disabled:border-slate-700 dark:disabled:bg-slate-800 dark:disabled:text-slate-400;
+}
+
+.page-save-continue {
+  @apply enabled:border-[#526852] enabled:bg-[#eaf0e6] enabled:text-[#354837] enabled:hover:bg-[#dce7d7] dark:enabled:border-[#aec1a5] dark:enabled:bg-[#293b2e] dark:enabled:text-[#dce7d7] dark:enabled:hover:bg-[#354837];
+}
+
+.page-save-publish {
+  @apply enabled:border-[#526852] enabled:bg-[#526852] enabled:text-white enabled:hover:border-[#435743] enabled:hover:bg-[#435743] dark:enabled:border-[#aec1a5] dark:enabled:bg-[#aec1a5] dark:enabled:text-[#253428] dark:enabled:hover:border-[#c1d1b9] dark:enabled:hover:bg-[#c1d1b9];
+}
 
 .page-action-option {
   @apply flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left font-medium hover:bg-slate-100 disabled:opacity-60 dark:hover:bg-slate-800;
