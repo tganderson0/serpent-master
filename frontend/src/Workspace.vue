@@ -446,7 +446,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <p v-if="loadingPage" class="p-4 text-slate-600 dark:text-slate-400" role="status">Opening page…</p>
         <p v-else-if="pageError" class="p-4 text-red-800 dark:text-red-300" role="alert">{{ pageError }}</p>
         <Editor v-else-if="currentPage" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
-          :folders="folderRows" :page-action-busy="pageActionBusy || busy"
+          :folders="folderRows" :pages="pages" :page-action-busy="pageActionBusy || busy"
           @headings="headings = $event" @active-heading="activeHeading = $event"
           @saved="updatePage" @page-action="changePage" />
         <p v-else class="p-4 text-slate-600 dark:text-slate-400">Create a page or select one to start writing.</p>

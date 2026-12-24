@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { Crepe } from '@milkdown/crepe'
 import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
+import { TextSelection } from '@milkdown/kit/prose/state'
 import {
   clearTextInCurrentBlockCommand,
+  linkSchema,
   wrapInBlockTypeCommand,
 } from '@milkdown/kit/preset/commonmark'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
@@ -15,7 +17,7 @@ import { jellyfinBlock, jellyfinBlockView } from './jellyfinBlock'
 import { encounterBlock, encounterBlockView } from './encounterBlock'
 import type { EncounterMonster } from './encounter'
 import { headingLinks, type HeadingLink } from './headingLinks'
-import { savePage, type Folder, type Page } from './workspaceApi'
+import { savePage, type Folder, type Page, type PageSummary } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 
@@ -36,7 +38,12 @@ const normalizeImageCaptions = $remark('normalizeImageCaptions', () => () => {
   return visit
 })
 
-const props = defineProps<{ page: Page; pageActionBusy?: boolean; folders: { folder: Folder; path: string }[] }>()
+const props = defineProps<{
+  page: Page
+  pages: PageSummary[]
+  pageActionBusy?: boolean
+  folders: { folder: Folder; path: string }[]
+}>()
 const emit = defineEmits<{
   saved: [page: Page]
   pageAction: [action: 'archive' | 'restore' | 'delete']
@@ -44,7 +51,19 @@ const emit = defineEmits<{
   activeHeading: [id: string | null]
 }>()
 const route = useRoute()
+const router = useRouter()
 const linkNotice = ref('')
+const pageLinkDialog = ref<HTMLDialogElement>()
+const pageLinkQuery = ref('')
+const pageLinkError = ref('')
+const pageLinkResults = computed(() => {
+  const query = pageLinkQuery.value.trim().toLowerCase()
+  const folderPaths = new Map(props.folders.map(({ folder, path }) => [folder.id, path]))
+  return props.pages
+    .filter(page => page.id !== props.page.id && page.title.toLowerCase().includes(query))
+    .map(page => ({ page, path: folderPaths.get(page.folder_id ?? '') ?? 'Top level' }))
+    .sort((a, b) => a.page.title.localeCompare(b.page.title) || a.path.localeCompare(b.path))
+})
 const baseline = ref(props.page)
 const title = ref(props.page.title)
 const folderId = ref(props.page.folder_id ?? '')
@@ -101,6 +120,43 @@ function hasUnsavedChanges() {
 function confirmNavigation() {
   if (busy.value || opening.value) return false
   return !hasUnsavedChanges() || window.confirm('Leave this page and discard unsaved changes?')
+}
+
+function openPageLinkPicker() {
+  pageLinkQuery.value = ''
+  pageLinkError.value = ''
+  pageLinkDialog.value?.showModal()
+}
+
+function insertPageLink(page: PageSummary) {
+  if (!editing.value || busy.value || opening.value) return
+  editor?.editor.action(ctx => {
+    const view = ctx.get(editorViewCtx)
+    const { selection, storedMarks, tr, schema } = view.state
+    const link = linkSchema.type(ctx)
+    if (!(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to) ||
+      !selection.$from.parent.inlineContent || !selection.$from.parent.type.allowsMarkType(link)) {
+      pageLinkError.value = 'Place the cursor in a text block or select text within one block.'
+      return
+    }
+
+    const href = router.resolve({ name: 'workspace', params: { pageId: page.id } }).href
+    const mark = link.create({ href })
+    if (selection.empty) {
+      const { $from } = selection
+      const replacesQuery = $from.parent.textContent.startsWith('/') &&
+        $from.parentOffset === $from.parent.content.size
+      const start = replacesQuery ? $from.start() : selection.from
+      const marks = mark.addToSet(storedMarks ?? $from.marks())
+      tr.replaceWith(start, selection.to, schema.text(page.title, marks))
+    } else {
+      tr.addMark(selection.from, selection.to, mark)
+    }
+    tr.removeStoredMark(link)
+    view.dispatch(tr.scrollIntoView())
+    pageLinkDialog.value?.close()
+    view.focus()
+  })
 }
 
 function headingHash(id: string) {
@@ -184,6 +240,11 @@ onMounted(async () => {
       },
       [Crepe.Feature.BlockEdit]: {
         buildMenu(builder) {
+          builder.getGroup('text').addItem('page-link', {
+            label: 'Link to page',
+            icon: '<span aria-hidden="true">🔗</span>',
+            onRun: openPageLinkPicker,
+          })
           builder.getGroup('text').addItem('callout', {
             label: 'Callout',
             icon: '<span aria-hidden="true">ⓘ</span>',
@@ -457,6 +518,31 @@ function downloadMarkdown() {
             :disabled="busy || opening" @click="fileInput?.click()">Open Markdown</button>
         </div>
       </form>
+      <dialog v-if="editing" ref="pageLinkDialog" aria-labelledby="page-link-title"
+        class="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+        <div class="flex items-center justify-between gap-4">
+          <h3 id="page-link-title" class="text-lg font-semibold">Link to page</h3>
+          <form method="dialog">
+            <button type="submit" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-600">Cancel</button>
+          </form>
+        </div>
+        <label class="mt-4 block text-sm font-medium">
+          Search by title
+          <input v-model="pageLinkQuery" type="search" autofocus
+            class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 dark:border-slate-600">
+        </label>
+        <p v-if="pageLinkError" role="alert" class="mt-3 text-sm text-red-800 dark:text-red-300">{{ pageLinkError }}</p>
+        <p v-if="!pageLinkResults.length" role="status" class="mt-3 text-sm text-slate-600 dark:text-slate-400">No matching pages.</p>
+        <ul v-else class="mt-3 max-h-64 overflow-y-auto p-1">
+          <li v-for="{ page: target, path } in pageLinkResults" :key="target.id">
+            <button type="button" class="block w-full break-words rounded-md px-3 py-2 text-left text-sm hover:bg-slate-100 focus-visible:bg-slate-100 dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800"
+              @click="insertPageLink(target)">
+              <span class="block font-medium">{{ target.title }}</span>
+              <span class="block text-slate-600 dark:text-slate-400">{{ path }}</span>
+            </button>
+          </li>
+        </ul>
+      </dialog>
     </div>
     <div class="min-w-0">
       <p v-if="dirty || notice" class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">{{ dirty ? 'Unsaved changes' : notice }}</p>
