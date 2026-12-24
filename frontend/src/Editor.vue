@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { Crepe } from '@milkdown/crepe'
 import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
@@ -12,6 +12,8 @@ import { callout, markdownDirectives } from './callout'
 import { dndbeyondBlock, dndbeyondBlockView } from './beyondBlock'
 import { youtubeBlock, youtubeBlockView } from './youtubeBlock'
 import { jellyfinBlock, jellyfinBlockView } from './jellyfinBlock'
+import { encounterBlock, encounterBlockView } from './encounterBlock'
+import type { EncounterMonster } from './encounter'
 import { headingLinks, type HeadingLink } from './headingLinks'
 import { savePage, type Folder, type Page } from './workspaceApi'
 import '@milkdown/crepe/theme/common/style.css'
@@ -49,6 +51,23 @@ const dirty = computed(() =>
   (folderId.value || null) !== baseline.value.folder_id ||
   markdown.value !== baseline.value.markdown,
 )
+
+const encounterMonsters = shallowRef<EncounterMonster[]>([])
+watch([ready, markdown], ([isReady]) => {
+  if (!isReady) return
+  const monsters = new Map<string, EncounterMonster>()
+  editor?.editor.action(ctx => {
+    const type = dndbeyondBlock.type(ctx)
+    ctx.get(editorViewCtx).state.doc.descendants(node => {
+      if (node.type !== type) return
+      const { url, snapshot } = node.attrs
+      if (snapshot && url && new URL(url).pathname.startsWith('/monsters/') && !monsters.has(url)) {
+        monsters.set(url, { url, title: snapshot.title, body: snapshot.body })
+      }
+    })
+  })
+  encounterMonsters.value = [...monsters.values()]
+})
 
 function warnBeforeUnload(event: BeforeUnloadEvent) {
   if (!hasUnsavedChanges()) return
@@ -164,6 +183,16 @@ onMounted(async () => {
             },
           })
 
+          builder.getGroup('text').addItem('encounter', {
+            label: 'Encounter',
+            icon: '<span aria-hidden="true">⚔</span>',
+            onRun(ctx) {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              const view = ctx.get(editorViewCtx)
+              view.dispatch(view.state.tr.replaceSelectionWith(encounterBlock.type(ctx).create()).scrollIntoView())
+            },
+          })
+
           builder.getGroup('text').addItem('jellyfin', {
             label: 'Jellyfin player',
             icon: '<span aria-hidden="true">♫</span>',
@@ -180,6 +209,7 @@ onMounted(async () => {
   editor.setReadonly(true)
   editor.editor.use(markdownDirectives).use(callout).use(jellyfinBlock).use(jellyfinBlockView(editing))
     .use(dndbeyondBlock).use(dndbeyondBlockView(editing))
+    .use(encounterBlock).use(encounterBlockView(editing, encounterMonsters))
     .use(youtubeBlock).use(youtubeBlockView(editing))
     .use(headingLinks((value) => {
       emit('headings', value)

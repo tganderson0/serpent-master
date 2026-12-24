@@ -86,6 +86,12 @@ Saving a snapshot includes the reference text, fields, and available monster det
 
 If no tab opens, check the extension is enabled, the editor URL matches exactly, and Safari has granted access. If the tab opens but no card appears, inspect the tab for sign-in prompts, access restrictions, or an unsupported layout. Only detail URLs with numeric IDs are supported. For another trusted deployment, update the editor origin in [background.js](safari/background.js) and the first content script match in [manifest.json](safari/manifest.json), then reload the extension. Keep the origin check specific to your server.
 
+## Encounters
+
+In Edit mode, capture D&D Beyond monster cards with **Show inline**, then insert **Encounter** from the block menu. Set counts for the monsters you want and save the page. Each block stores its own lineup of up to 100 creatures in a `::encounter` directive.
+
+In View mode, click **Start encounter** to roll each creature’s initiative and hit points separately. The list runs from highest to lowest initiative. Older cards without explicit initiative use the Dexterity modifier. Cards without hit dice use listed HP. Missing values appear as a dash. Enter a player name and initiative, then click **Add player**. Change a player’s initiative in the list to reorder them. Players have no HP or AC fields, and rerolling monster initiative leaves their rolls alone. You can adjust current HP or reroll individual monsters. Ending the encounter or reloading the page clears the players and rolls and keeps the saved monster lineup.
+
 ## YouTube videos
 
 In Edit mode, choose **YouTube** from the block menu, paste a video URL, click **Embed**, then save the page. The Markdown stores only the video ID in a `::youtube` directive. Opening a page with a video loads YouTube’s embedded player, which sends requests to YouTube.

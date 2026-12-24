@@ -33,3 +33,36 @@ export function monsterLines(body: string) {
   }
   return result
 }
+
+export function monsterCombatStats(body: string) {
+  const rows = monsterLines(body.replaceAll('−', '-'))
+  const stats = rows.filter(row => row.kind === 'stat')
+  const armor = stats.find(row => /^(AC|Armor Class)$/i.test(row.label))
+  const health = stats.find(row => /^(HP|Hit Points)$/i.test(row.label))?.value
+  const initiative = stats.find(row => /^Initiative$/i.test(row.label))?.value ?? armor?.initiative
+  const dex = body.match(/^\s*DEX\s+(\d+)\s+\(?\s*([+−-]?\d+)\s*\)?(?:[ \t]+[+−-]?\d+)?[ \t]*$/im)
+  const dexModifier = dex && Number(dex[2].replace('−', '-'))
+  const initiativeModifier = initiative?.match(/^[+-]?\d+(?=\s|\(|$)/)?.[0]
+  const hpDice = health?.match(/\(\s*(\d+)d(\d+)\s*(?:([+-])\s*(\d+))?\s*\)/i)
+  const count = Number(hpDice?.[1])
+  const sides = Number(hpDice?.[2])
+  const modifier = Number(hpDice?.[4] ?? 0) * (hpDice?.[3] === '-' ? -1 : 1)
+  const validDice = count >= 1 && count <= 1000 && sides >= 2 && sides <= 1000 && Number.isSafeInteger(modifier)
+
+  return {
+    ac: leadingNumber(armor?.value),
+    averageHp: leadingNumber(health),
+    initiativeModifier: initiativeModifier === undefined ? dexModifier : Number(initiativeModifier),
+    hpDice: hpDice && validDice ? { count, sides, modifier, label: hpDice[0].slice(1, -1).trim() } : null,
+  }
+}
+
+function leadingNumber(value: string | undefined) {
+  const match = value?.match(/^\d+(?=\s|\(|$)/)
+  return match ? Number(match[0]) : null
+}
+
+export function rollDice(count: number, sides: number, modifier: number, random = Math.random) {
+  const dice = Array.from({ length: count }, () => 1 + Math.floor(random() * sides))
+  return { dice, total: dice.reduce((total, die) => total + die, modifier) }
+}
