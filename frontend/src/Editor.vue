@@ -104,6 +104,9 @@ const folderId = ref(props.page.folder_id ?? '')
 const markdown = ref(props.page.markdown)
 const busy = ref(false)
 const opening = ref(false)
+const canStartEditing = computed(() =>
+  !props.page.archived && ready.value && !busy.value && !opening.value && !props.pageActionBusy,
+)
 const root = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
 const pageActionsButton = ref<HTMLButtonElement>()
@@ -319,7 +322,7 @@ onBeforeRouteUpdate((to, from) => to.params.pageId === from.params.pageId || con
 
 onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeUnload)
-  window.addEventListener('keydown', handleSaveShortcut, true)
+  window.addEventListener('keydown', handlePageShortcut, true)
   window.addEventListener('scroll', trackActiveHeading, { passive: true })
   window.addEventListener('resize', trackActiveHeading)
   if (root.value) {
@@ -442,7 +445,7 @@ onBeforeUnmount(() => {
   finishNavigation(false)
   window.clearTimeout(saveNoticeTimer)
   window.removeEventListener('beforeunload', warnBeforeUnload)
-  window.removeEventListener('keydown', handleSaveShortcut, true)
+  window.removeEventListener('keydown', handlePageShortcut, true)
   window.removeEventListener('scroll', trackActiveHeading)
   window.removeEventListener('resize', trackActiveHeading)
   documentObserver?.disconnect()
@@ -511,12 +514,18 @@ async function toggleViewTask(event: MouseEvent) {
   })
 }
 
-function handleSaveShortcut(event: KeyboardEvent) {
-  if (!editing.value || event.isComposing || event.altKey ||
-    !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
+function handlePageShortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return
 
-  event.preventDefault()
-  if (!event.repeat) void saveEdits(event.shiftKey)
+  const key = event.key.toLowerCase()
+  if (!editing.value && key === 'e' && !event.shiftKey && canStartEditing.value &&
+    !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+    event.preventDefault()
+    if (!event.repeat) void setEditing(true)
+  } else if (editing.value && key === 's') {
+    event.preventDefault()
+    if (!event.repeat) void saveEdits(event.shiftKey)
+  }
 }
 
 async function saveEdits(publish: boolean) {
@@ -601,9 +610,10 @@ function downloadMarkdown() {
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 class="min-w-0 flex-1 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{{ title }}</h2>
         <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
-        <button v-if="!page.archived" type="button" aria-label="Edit page" data-tooltip="Edit page"
+        <button v-if="!page.archived" type="button" aria-label="Edit page"
+          aria-keyshortcuts="Meta+E Control+E" data-tooltip="Edit page (⌘E / Ctrl+E)"
           class="page-action-icon border border-slate-300 dark:border-slate-600"
-          :disabled="!ready || busy || opening || pageActionBusy" @click="setEditing(true)">
+          :disabled="!canStartEditing" @click="setEditing(true)">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
             <path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
           </svg>

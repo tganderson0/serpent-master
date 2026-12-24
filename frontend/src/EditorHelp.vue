@@ -45,6 +45,9 @@ const shortcutSections = [
     ['Close the context menu', 'Esc'],
   ] },
   { title: 'Workspace search', shortcuts: workspaceShortcuts },
+  { title: 'Viewing a page', shortcuts: [
+    ['Edit page', 'Mod + E'],
+  ] },
   { title: 'Editing a page', shortcuts: editingShortcuts },
 ]
 </script>
