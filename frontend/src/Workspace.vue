@@ -735,6 +735,8 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
             <circle cx="12" cy="12" r="3" />
           </svg>
         </RouterLink>
+        <RouterLink v-if="!loading && !signedOut" :to="{ name: 'profile' }"
+          class="rounded-md px-2 py-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800">Profile</RouterLink>
         <ThemeToggle />
         <button v-if="currentPage" type="button"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -752,7 +754,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
     <p v-if="loading" class="mt-6 text-slate-600 dark:text-slate-400" role="status">Loading workspace…</p>
     <div v-else-if="workspaceError" class="mt-6" role="alert">
       <p>{{ workspaceError }}</p>
-      <RouterLink v-if="signedOut" to="/" class="mt-2 inline-block underline">Sign in</RouterLink>
+      <RouterLink v-if="signedOut" :to="{ name: 'profile' }" class="mt-2 inline-block underline">Sign in</RouterLink>
     </div>
 
     <div v-else class="workspace-layout py-4"

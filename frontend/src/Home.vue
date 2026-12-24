@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import ThemeToggle from './ThemeToggle.vue'
 import { nextTick, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './stores/auth'
 
 const auth = useAuth()
+const route = useRoute()
+const router = useRouter()
 const loading = ref(true)
 const ready = ref(false)
 const busy = ref(false)
@@ -19,6 +22,9 @@ async function initialize() {
   error.value = ''
   try {
     await auth.refresh()
+    if (route.name === 'home') {
+      await router.replace({ name: auth.user ? 'workspace' : 'profile' })
+    }
     ready.value = true
   } catch {
     error.value = 'Could not reach the account service. Try again.'
@@ -32,6 +38,17 @@ function showForm(register: boolean) {
   password.value = ''
   error.value = ''
   notice.value = ''
+}
+
+function signInDestination() {
+  const redirect = route.query.redirect
+  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+    const destination = router.resolve(redirect)
+    if (destination.matched.length && destination.name !== 'home' && destination.name !== 'profile') {
+      return destination.fullPath
+    }
+  }
+  return { name: 'workspace' }
 }
 
 async function submit() {
@@ -50,6 +67,7 @@ async function submit() {
     } else {
       await auth.login(credentials)
       password.value = ''
+      await router.replace(signInDestination())
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'The request failed. Try again.'

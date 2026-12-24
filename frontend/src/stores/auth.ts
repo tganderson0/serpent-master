@@ -28,17 +28,22 @@ export const useAuth = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const registrationEnabled = ref(false)
 
-  async function refresh() {
-    const [session, options] = await Promise.all([
-      request('/api/v1/auth/me'),
-      request('/api/v1/auth/options'),
-    ])
+  async function refreshSession() {
+    const session = await request('/api/v1/auth/me')
     if (session.status === 401) {
       user.value = null
     } else {
       await check(session)
       user.value = await session.json() as User
     }
+    return user.value
+  }
+
+  async function refresh() {
+    const [, options] = await Promise.all([
+      refreshSession(),
+      request('/api/v1/auth/options'),
+    ])
     await check(options)
     const settings: Options = await options.json()
     registrationEnabled.value = settings.registration_enabled
@@ -61,5 +66,5 @@ export const useAuth = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, registrationEnabled, refresh, register, login, logout }
+  return { user, registrationEnabled, refreshSession, refresh, register, login, logout }
 })

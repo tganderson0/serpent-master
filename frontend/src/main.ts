@@ -1,16 +1,37 @@
 import { createPinia } from 'pinia'
-import { createApp } from 'vue'
+import { createApp, h } from 'vue'
 import { createRouter, createWebHistory, RouterView } from 'vue-router'
 import Home from './Home.vue'
+import { useAuth } from './stores/auth'
 import './style.css'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', component: Home },
+    { path: '/', name: 'home', component: { render: () => h(Home) } },
+    { path: '/profile', name: 'profile', component: Home },
     { path: '/settings', name: 'settings', component: () => import('./Settings.vue') },
     { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
   ],
 })
 
-createApp(RouterView).use(createPinia()).use(router).mount('#app')
+const pinia = createPinia()
+
+router.beforeEach(async (to) => {
+  if (to.name === 'home' || to.name === 'profile') return
+
+  try {
+    const user = await useAuth(pinia).refreshSession()
+    if (!user) {
+      return {
+        name: 'profile',
+        query: to.matched.length ? { redirect: to.fullPath } : {},
+        replace: true,
+      }
+    }
+  } catch {
+    // Let the requested page handle account service failures.
+  }
+})
+
+createApp(RouterView).use(pinia).use(router).mount('#app')

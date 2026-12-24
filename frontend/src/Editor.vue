@@ -715,6 +715,17 @@ function downloadMarkdown() {
   padding: 1.25rem var(--document-gutter) 2.5rem;
 }
 
+.document-editor .milkdown .milkdown-image-inline,
+.document-editor .milkdown .milkdown-image-block > .image-wrapper {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.document-editor .milkdown .milkdown-image-block > .image-wrapper img {
+  min-height: 0;
+  object-fit: contain;
+}
+
 .document-editor.view-tasks-enabled .milkdown .label-wrapper :is(.checked, .unchecked) {
   cursor: pointer;
 }

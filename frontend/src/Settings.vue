@@ -84,7 +84,7 @@ async function disconnect() {
     </header>
     <h1 class="mt-8 text-3xl font-semibold tracking-tight">Settings</h1>
     <p v-if="loading" role="status" class="mt-4">Loading settings…</p>
-    <p v-if="signedOut" class="mt-4"><RouterLink to="/" class="underline">Sign in to manage your settings</RouterLink></p>
+    <p v-if="signedOut" class="mt-4"><RouterLink :to="{ name: 'profile' }" class="underline">Sign in to manage your settings</RouterLink></p>
     <p v-else-if="error" role="alert" class="mt-4 text-red-800 dark:text-red-300">{{ error }}</p>
 
     <section v-if="loaded && !signedOut" class="mt-6 space-y-4 rounded-lg border border-slate-200 p-5 dark:border-slate-800">
