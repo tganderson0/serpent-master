@@ -16,6 +16,8 @@ import (
 	"serpentmaster/internal/database/generated"
 )
 
+const maxMarkdownBytes = 16 << 20
+
 type Service struct {
 	queries  *generated.Queries
 	accounts *auth.Service
@@ -106,7 +108,7 @@ func Register(api huma.API, service *Service) {
 	}, service.getPage)
 	huma.Register(api, huma.Operation{
 		OperationID: "update-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}",
-		MaxBodyBytes: 7 << 20, Errors: []int{401, 404, 409, 413},
+		MaxBodyBytes: 6*maxMarkdownBytes + 4096, Errors: []int{401, 404, 409, 413},
 	}, service.updatePage)
 }
 
@@ -215,8 +217,8 @@ func (s *Service) updatePage(ctx context.Context, input *updatePageInput) (*page
 	if err != nil {
 		return nil, err
 	}
-	if len(input.Body.Markdown) > 1<<20 {
-		return nil, huma.NewError(http.StatusRequestEntityTooLarge, "Page Markdown must be 1 MiB or smaller.")
+	if len(input.Body.Markdown) > maxMarkdownBytes {
+		return nil, huma.NewError(http.StatusRequestEntityTooLarge, "Page Markdown must be 16 MiB or smaller.")
 	}
 	if strings.ContainsRune(input.Body.Markdown, 0) {
 		return nil, huma.Error422UnprocessableEntity("Page Markdown cannot contain NUL characters.")

@@ -3,6 +3,8 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  // Preserve the encoder's relative WASM URLs during development.
+  optimizeDeps: { exclude: ['@jsquash/webp'] },
   plugins: [vue(), tailwindcss()],
   server: {
     host: '0.0.0.0',

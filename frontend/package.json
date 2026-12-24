@@ -10,6 +10,7 @@
     "api:generate": "openapi-typescript ../openapi.json -o src/api.ts"
   },
   "dependencies": {
+    "@jsquash/webp": "^1.5.0",
     "@milkdown/crepe": "7.19.0",
     "@milkdown/kit": "7.19.0",
     "pinia": "3.0.4",

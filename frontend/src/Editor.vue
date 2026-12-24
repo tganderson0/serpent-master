@@ -9,6 +9,7 @@ import {
 } from '@milkdown/kit/preset/commonmark'
 import { replaceAll } from '@milkdown/kit/utils'
 import { callout, markdownDirectives } from './callout'
+import { dndbeyondBlock, dndbeyondBlockView } from './beyondBlock'
 import { youtubeBlock, youtubeBlockView } from './youtubeBlock'
 import { jellyfinBlock, jellyfinBlockView } from './jellyfinBlock'
 import { headingLinks, type HeadingLink } from './headingLinks'
@@ -153,6 +154,16 @@ onMounted(async () => {
             },
           })
 
+          builder.getGroup('text').addItem('dndbeyond', {
+            label: 'D&D Beyond',
+            icon: '<span aria-hidden="true">⚄</span>',
+            onRun(ctx) {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              const view = ctx.get(editorViewCtx)
+              view.dispatch(view.state.tr.replaceSelectionWith(dndbeyondBlock.type(ctx).create()).scrollIntoView())
+            },
+          })
+
           builder.getGroup('text').addItem('jellyfin', {
             label: 'Jellyfin player',
             icon: '<span aria-hidden="true">♫</span>',
@@ -168,6 +179,7 @@ onMounted(async () => {
   })
   editor.setReadonly(true)
   editor.editor.use(markdownDirectives).use(callout).use(jellyfinBlock).use(jellyfinBlockView(editing))
+    .use(dndbeyondBlock).use(dndbeyondBlockView(editing))
     .use(youtubeBlock).use(youtubeBlockView(editing))
     .use(headingLinks((value) => {
       emit('headings', value)
@@ -226,7 +238,7 @@ async function openMarkdown(event: Event) {
   notice.value = ''
   opening.value = true
   try {
-    if (file.size > 1 << 20) throw new Error('Markdown files must be 1 MiB or smaller.')
+    if (file.size > 16 << 20) throw new Error('Markdown files must be 16 MiB or smaller.')
     const source = await file.text()
     editor.editor.action(replaceAll(source))
     markdown.value = editor.getMarkdown()

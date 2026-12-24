@@ -53,6 +53,39 @@ The API exposes `/api/v1/status`, `/api/docs`, and `/api/openapi.json`. Account 
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run `TestAuthPostgres` with `go test ./internal/server`. The test applies migrations and writes test account and session records. Password changes, account administration, and browser test automation are future work.
 
+## D&D Beyond references
+
+The optional **Serpentmaster References** Safari extension shows spell, monster, and magic item text inside a page. It uses your existing D&D Beyond session in Safari. You can always open a reference by clicking its title, even without the extension.
+
+### Install locally on macOS
+
+1. Start the development stack with `make dev` if needed. Use [the local editor](http://localhost:5173/editor) in Safari. The extension expects this exact origin, including the port.
+2. In **Safari → Settings → Advanced**, enable **Show features for web developers** if the Developer tab is hidden.
+3. In **Safari → Settings → Developer**, click **Add Temporary Extension…** and authenticate if prompted. In the file picker press **Command-Shift-G**, enter the absolute path to this repository’s [safari](safari/) folder, and select that folder. It contains `manifest.json`. Run `pwd` from the repository root and append `/safari` to get the path.
+4. In **Safari → Settings → Extensions**, enable **Serpentmaster References**. Grant website access only to `localhost` and `www.dndbeyond.com`. If Safari asks per site, visit each site and allow the extension from the toolbar. Sign in to D&D Beyond in the same Safari profile.
+5. Reload the editor after installing or changing permissions.
+
+Safari removes temporary extensions when you quit Safari or after 24 hours. Repeat step 3 to reinstall. After editing extension files, reload the extension in Settings and refresh the editor.
+
+### Build the macOS app in Xcode
+
+1. From the repository root, run `open SerpentmasterReferences/SerpentmasterReferences.xcodeproj`. The project references the files in `safari/` directly.
+2. In **Xcode → Settings → Accounts**, add your Apple Account. Select the project in the navigator and open **Signing & Capabilities** for both the app and extension targets. Leave automatic signing enabled and choose the same development team for both.
+3. Select the **SerpentmasterReferences** app scheme and **My Mac**, then press **Command-R**. Keep the built app on your Mac. Rebuild after editing extension files.
+4. Disable the temporary copy in Safari and enable the packaged extension. Grant the site permissions from step 4 above, reload the editor and verify that the extension remains enabled after restarting Safari.
+
+A local ad hoc build verifies compilation only. Safari resets permission to run unsigned extensions when it quits. Use a valid development signing identity for both targets and check [Apple’s Safari extension instructions](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension) if the extension is missing.
+
+### Test a reference
+
+1. In Edit mode, choose **D&D Beyond** from the block menu, paste `https://www.dndbeyond.com/spells/2102-fireball`, click **Add link**, then click **Show inline** while still editing.
+2. Wait for the spell fields and description to appear, then click **Save page**. You can close the D&D Beyond tab. Reopen the page in any browser to verify that the card appears without the extension.
+3. **Refresh** in Edit mode fetches a replacement snapshot. Save the page to keep it. Changing the URL clears the previous snapshot. **Show inline** in View mode is temporary.
+
+Saving a snapshot includes the reference text, fields, and available monster details in the page’s Markdown and its downloads. Anyone with access to the page or export can read them. The extension uses your browser session and does not request cookies. The extension compresses available monster and magic item artwork into the snapshot. The editor converts artwork to WebP locally, preserving transparency and keeping the original when it is smaller. Conversion runs only on newly captured or refreshed artwork. To replace a previously flattened JPEG, refresh the card in Edit mode and save the page again. Inline D&D Beyond links open in a new tab. Opening a saved card makes no requests to D&D Beyond. Refresh and save older cards once to capture their links. For older snapshots, click **Refresh** in Edit mode and **Save page** once to embed the artwork. Markdown imports and saved pages have a 16 MiB limit including embedded artwork. Use only a trusted editor instance and avoid private invitation links.
+
+If no tab opens, check the extension is enabled, the editor URL matches exactly, and Safari has granted access. If the tab opens but no card appears, inspect the tab for sign-in prompts, access restrictions, or an unsupported layout. Only detail URLs with numeric IDs are supported. For another trusted deployment, update the editor origin in [background.js](safari/background.js) and the first content script match in [manifest.json](safari/manifest.json), then reload the extension. Keep the origin check specific to your server.
+
 ## YouTube videos
 
 In Edit mode, choose **YouTube** from the block menu, paste a video URL, click **Embed**, then save the page. The Markdown stores only the video ID in a `::youtube` directive. Opening a page with a video loads YouTube’s embedded player, which sends requests to YouTube.

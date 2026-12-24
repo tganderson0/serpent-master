@@ -7,6 +7,60 @@ import type { JellyfinSelection } from './jellyfinBlock'
 const props = defineProps<{ selection: JellyfinSelection; editing: boolean }>()
 const emit = defineEmits<{ change: [selection: JellyfinSelection] }>()
 const audio = ref<HTMLAudioElement>()
+const playing = ref(false)
+const playLabel = computed(() => playing.value ? 'Pause' : 'Play')
+
+const elapsed = ref(0)
+const duration = ref(0)
+const volume = ref(1)
+
+function clock(seconds: number) {
+  return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+}
+
+function syncTime() {
+  const player = audio.value
+  if (!player) return
+  elapsed.value = player.currentTime
+  duration.value = Number.isFinite(player.duration) ? player.duration : 0
+}
+
+function seek(event: Event) {
+  if (!audio.value || !duration.value) return
+  audio.value.currentTime = (event.target as HTMLInputElement).valueAsNumber
+  syncTime()
+}
+
+function changeVolume(event: Event) {
+  if (!audio.value) return
+  volume.value = (event.target as HTMLInputElement).valueAsNumber
+  audio.value.muted = false
+  audio.value.volume = volume.value
+}
+
+function syncVolume() {
+  if (audio.value) volume.value = audio.value.muted ? 0 : audio.value.volume
+}
+
+function syncPlayback() {
+  const player = audio.value
+  playing.value = !!player && !player.paused && !player.ended && !player.error
+}
+
+async function togglePlayback() {
+  const player = audio.value
+  if (!player) return
+  if (!player.paused && !player.ended) {
+    player.pause()
+    return
+  }
+  try {
+    await player.play()
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    if (audio.value === player && !playbackError.value) playbackError.value = 'Could not resume playback.'
+  }
+}
 type RepeatMode = 'off' | 'all' | 'one'
 
 function savedRepeatMode({ kind, repeat, repeatOne }: JellyfinSelection): RepeatMode {
@@ -77,7 +131,11 @@ watch(() => [props.selection.id, props.selection.kind], () => {
   playbackError.value = ''
 })
 
-watch(playID, () => { playbackError.value = '' })
+watch(playID, () => {
+  elapsed.value = duration.value = 0
+  playing.value = false
+  playbackError.value = ''
+})
 
 watch(() => props.editing, (editing) => {
   if (!editing) closeSearch(false)
@@ -288,7 +346,8 @@ async function playPlaylistSong(index: number) {
   const player = audio.value
   if (player) {
     player.currentTime = 0
-    await player.play().catch(() => {
+    await player.play().catch((error) => {
+      if (error instanceof DOMException && error.name === 'AbortError') return
       if (props.selection.id === playlist && position.value === index && !playbackError.value) {
         playbackError.value = 'Press Play to continue.'
       }
@@ -305,10 +364,14 @@ async function playPlaylistSong(index: number) {
         <JellyfinCover v-if="selection.id" :id="selection.id" :kind="selection.kind" class="size-14" />
         <div class="min-w-0">
           <div class="text-xs font-medium text-slate-600 dark:text-slate-300">Jellyfin{{ isPlaylist ? ' playlist' : '' }}</div>
-          <div class="break-words font-semibold">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
+          <div class="truncate font-semibold" :title="selection.label">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
         </div>
       </div>
-      <div v-if="selection.id" class="flex shrink-0 items-center gap-1.5">
+    </div>
+
+    <div v-if="selection.id" class="grid min-w-0 gap-2">
+      <div v-if="song" class="truncate text-center" :title="mediaLabel(song)" aria-live="polite">{{ mediaLabel(song) }}</div>
+      <div class="flex items-center justify-center gap-2" role="group" aria-label="Playback controls">
         <button v-if="isPlaylist" type="button" class="playback-toggle" title="Shuffle playlist"
           aria-label="Shuffle playlist" :aria-pressed="shuffle" :disabled="queueBusy" @click="toggleShuffle">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -316,6 +379,34 @@ async function playPlaylistSong(index: number) {
             <path d="M3 6h3c4 0 6 12 10 12h5m-3-3 3 3-3 3M3 18h3c1.5 0 2.7-1.7 3.8-4m4.4-4c1.1-2.3 2.3-4 3.8-4h3m-3-3 3 3-3 3" />
           </svg>
         </button>
+        <template v-if="playID">
+          <button v-if="song" type="button" class="playback-toggle" title="Previous track" aria-label="Previous track"
+            :disabled="!canGoBack || queueBusy" @click="movePlaylist(-1)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
+              stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M5 5v14M19 5 9 12l10 7Z" />
+            </svg>
+          </button>
+          <button type="button" class="playback-toggle" :title="playLabel" :aria-label="playLabel"
+            @click="togglePlayback">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
+              <path v-if="playing" d="M5 4h5v16H5zM14 4h5v16h-5z" />
+              <path v-else d="M6 3v18l15-9z" />
+            </svg>
+          </button>
+          <button v-if="song" type="button" class="playback-toggle" title="Next track" aria-label="Next track"
+            :disabled="!canAdvance || queueBusy" @click="movePlaylist(1)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
+              stroke-linecap="round" stroke-linejoin="round" class="size-5">
+              <path d="M19 5v14M5 5l10 7-10 7Z" />
+            </svg>
+          </button>
+        </template>
+        <button v-else-if="songs.length || queueOffset !== null" type="button" class="jellyfin-button"
+          :disabled="queueBusy" @click="movePlaylist(1)">
+          {{ queueBusy ? (shuffle ? 'Preparing shuffle…' : 'Loading playlist…') : 'Play playlist' }}
+        </button>
+        <span v-else>This playlist has no songs.</span>
         <button type="button" class="playback-toggle" :title="repeatLabel" :aria-label="repeatLabel"
           :data-active="repeatMode !== 'off'" @click="cycleRepeat">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -325,18 +416,29 @@ async function playPlaylistSong(index: number) {
           </svg>
         </button>
       </div>
+      <div v-if="playID" class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums">
+        <div class="flex flex-1 basis-48 items-center gap-2">
+          <span>{{ clock(elapsed) }}</span>
+          <input type="range" aria-label="Seek" min="0" :max="duration" step="0.1" :value="elapsed"
+            :aria-valuetext="clock(elapsed) + ' of ' + clock(duration)" :disabled="!duration"
+            class="min-w-0 flex-1" @input="seek">
+          <span>{{ duration ? clock(duration) : '–:––' }}</span>
+        </div>
+        <label class="flex items-center gap-2">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round" class="size-4">
+            <path d="M3 9h4l5-4v14l-5-4H3z" />
+            <path v-if="volume > 0" d="M16 8a6 6 0 0 1 0 8" />
+            <path v-if="volume > 0.5" d="M19 5a10 10 0 0 1 0 14" />
+            <path v-if="!volume" d="m16 10 5 5m0-5-5 5" />
+          </svg>
+          <input type="range" aria-label="Volume" min="0" max="1" step="0.01" :value="volume"
+            :aria-valuetext="Math.round(volume * 100) + '%'" class="w-24" @input="changeVolume">
+        </label>
+      </div>
     </div>
 
     <div v-if="selection.id && isPlaylist" class="grid gap-2">
-      <button v-if="!song && (songs.length || queueOffset !== null)" type="button" class="jellyfin-button" :disabled="queueBusy" @click="movePlaylist(1)">
-        {{ queueBusy ? (shuffle ? 'Preparing shuffle…' : 'Loading playlist…') : 'Play playlist' }}
-      </button>
-      <div v-else-if="song" class="flex flex-wrap items-center gap-2">
-        <div class="mr-auto min-w-0 break-words" aria-live="polite">{{ mediaLabel(song) }}</div>
-        <button type="button" class="jellyfin-button" :disabled="!canGoBack || queueBusy" @click="movePlaylist(-1)">Previous</button>
-        <button type="button" class="jellyfin-button" :disabled="!canAdvance || queueBusy" @click="movePlaylist(1)">Next</button>
-      </div>
-      <div v-else>This playlist has no songs.</div>
       <div v-if="song && queueBusy && shuffle && !playlistOpen" role="status">Preparing shuffle…</div>
       <div v-if="queueError && !playlistOpen" role="alert" class="text-red-800 dark:text-red-300">{{ queueError }}</div>
 
@@ -373,11 +475,13 @@ async function playPlaylistSong(index: number) {
       </div>
     </div>
 
-    <audio v-if="playID" ref="audio" class="block w-full" controls preload="none" :src="jellyfinAudioURL(playID)"
+    <audio v-if="playID" ref="audio" hidden preload="none" :volume="volume" :src="jellyfinAudioURL(playID)"
       :loop="repeatMode === 'one'" :aria-label="song ? mediaLabel(song) : selection.label || 'Jellyfin audio'"
+      @play="syncPlayback" @pause="syncPlayback" @emptied="syncPlayback(); syncTime()"
+      @durationchange="syncTime" @timeupdate="syncTime" @volumechange="syncVolume"
       @playing="playbackError = ''"
-      @ended="onPlaylistEnded"
-      @error="playbackError = 'Could not play this song. Check your Jellyfin connection and the song’s audio format.'" />
+      @ended="syncPlayback(); onPlaylistEnded()"
+      @error="syncPlayback(); playbackError = 'Could not play this song. Check your Jellyfin connection and the song’s audio format.'" />
     <div v-if="playbackError" role="status" class="text-slate-700 dark:text-slate-200">
       {{ playbackError }} <a href="/settings" class="underline">Settings</a>
     </div>
@@ -442,6 +546,10 @@ async function playPlaylistSong(index: number) {
 
 .jellyfin-button {
   @apply w-fit rounded-md border border-slate-300 px-2.5 py-1.5 font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800;
+}
+
+.jellyfin-player input[type="range"] {
+  @apply h-6 cursor-pointer accent-violet-600 disabled:cursor-default disabled:opacity-50 dark:accent-violet-400;
 }
 
 .playback-toggle {
@@ -517,6 +625,7 @@ async function playPlaylistSong(index: number) {
   @apply rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300;
 }
 
+.jellyfin-player input[type="range"]:focus-visible,
 .media-search-input:focus,
 .media-quiet-button:focus-visible,
 .media-result:focus-visible,

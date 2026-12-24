@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Serpentmaster References",
+  "version": "1.3.0",
+  "description": "Show D&D Beyond references in Serpentmaster on request.",
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*"],
+      "js": ["bridge.js"]
+    },
+    {
+      "matches": [
+        "https://www.dndbeyond.com/spells/*",
+        "https://www.dndbeyond.com/monsters/*",
+        "https://www.dndbeyond.com/magic-items/*"
+      ],
+      "js": ["reference.js"]
+    }
+  ]
+}
