@@ -42,13 +42,30 @@ const expandedFolders = ref(new Set<string>())
 const name = ref('')
 const busy = ref(false)
 const pageId = computed(() => typeof route.params.pageId === 'string' ? route.params.pageId : '')
-const foldersByParent = computed(() => {
-  const children = new Map<string | null, Folder[]>()
+type NavigationItem = DraggedItem & { label: string; sortOrder: number | null } & (
+  { kind: 'folder'; folder: Folder } | { kind: 'page' }
+)
+
+const childrenByParent = computed(() => {
+  const children = new Map<string | null, NavigationItem[]>()
+  function add(item: NavigationItem) {
+    const siblings = children.get(item.parent) ?? []
+    siblings.push(item)
+    children.set(item.parent, siblings)
+  }
   for (const folder of folders.value) {
     if (folder.archived) continue
-    const siblings = children.get(folder.parent_id) ?? []
-    siblings.push(folder)
-    children.set(folder.parent_id, siblings)
+    add({
+      kind: 'folder', folder, id: folder.id, parent: folder.parent_id, label: folder.name, sortOrder: folder.sort_order,
+    })
+  }
+  for (const page of pages.value) {
+    add({ kind: 'page', id: page.id, parent: page.folder_id, label: page.title, sortOrder: page.sort_order })
+  }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) =>
+      (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER) ||
+      a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
   }
   return children
 })
@@ -56,36 +73,23 @@ const foldersByParent = computed(() => {
 const folderRows = computed(() => {
   const rows: { folder: Folder; path: string }[] = []
   function visit(parent: string | null, prefix: string) {
-    const siblings = foldersByParent.value.get(parent) ?? []
-    for (const folder of siblings) {
-      const path = prefix ? `${prefix} / ${folder.name}` : folder.name
-      rows.push({ folder, path })
-      visit(folder.id, path)
+    for (const item of childrenByParent.value.get(parent) ?? []) {
+      if (item.kind !== 'folder') continue
+      const path = prefix ? `${prefix} / ${item.label}` : item.label
+      rows.push({ folder: item.folder, path })
+      visit(item.id, path)
     }
   }
   visit(null, '')
   return rows
 })
 
-type NavigationRow = DraggedItem & { label: string; depth: number } & (
-  { kind: 'folder'; folder: Folder } | { kind: 'page' }
-)
-
 const navigationRows = computed(() => {
-  const pagesByFolder = new Map<string | null, PageSummary[]>()
-  for (const page of pages.value) {
-    const siblings = pagesByFolder.get(page.folder_id) ?? []
-    siblings.push(page)
-    pagesByFolder.set(page.folder_id, siblings)
-  }
-  const rows: NavigationRow[] = []
+  const rows: (NavigationItem & { depth: number })[] = []
   function visit(parent: string | null, depth: number) {
-    for (const folder of foldersByParent.value.get(parent) ?? []) {
-      rows.push({ kind: 'folder', folder, id: folder.id, parent, label: folder.name, depth })
-      if (expandedFolders.value.has(folder.id)) visit(folder.id, depth + 1)
-    }
-    for (const page of pagesByFolder.get(parent) ?? []) {
-      rows.push({ kind: 'page', id: page.id, parent, label: page.title, depth })
+    for (const item of childrenByParent.value.get(parent) ?? []) {
+      rows.push({ ...item, depth })
+      if (item.kind === 'folder' && expandedFolders.value.has(item.id)) visit(item.id, depth + 1)
     }
   }
   visit(null, 0)
@@ -134,12 +138,35 @@ const dragged = ref<DraggedItem>()
 const dropIndicator = ref<{ id: string | null; position: 'before' | 'after' | 'inside' }>()
 const reordering = ref(false)
 const reorderError = ref('')
+const folderHoverDelay = 1000
+let pendingExpansion: { id: string; timer: number } | undefined
+
+function cancelFolderExpansion() {
+  if (!pendingExpansion) return
+  window.clearTimeout(pendingExpansion.timer)
+  pendingExpansion = undefined
+}
+
+function scheduleFolderExpansion(id: string | null) {
+  if (pendingExpansion?.id === id) return
+  cancelFolderExpansion()
+  if (id === null || expandedFolders.value.has(id)) return
+
+  pendingExpansion = {
+    id,
+    timer: window.setTimeout(() => {
+      pendingExpansion = undefined
+      if (dragged.value && canReorder()) expandedFolders.value.add(id)
+    }, folderHoverDelay),
+  }
+}
 
 function canReorder() {
   return !busy.value && !pageActionBusy.value && !loadingPage.value && !reordering.value
 }
 
 function clearDrag() {
+  cancelFolderExpansion()
   dragged.value = undefined
   dropIndicator.value = undefined
 }
@@ -177,17 +204,20 @@ function getDropPosition(event: DragEvent, target: DropTarget) {
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const offset = (event.clientY - bounds.top) / bounds.height
   const center = offset >= 0.25 && offset <= 0.75
-  const inside = target.kind === 'folder' && (item.kind === 'page' || center)
+  const inside = target.kind === 'folder' && center
   const destination = inside ? target.id : target.parent
   if (item.kind === 'folder' && insideFolder(destination, item.id)) return
   if (inside) return item.parent !== destination ? 'inside' : undefined
-  if (item.kind !== target.kind) return
   return offset < 0.5 ? 'before' : 'after'
 }
 
 function dragOver(event: DragEvent, target: DropTarget) {
   const position = getDropPosition(event, target)
-  if (!position) return
+  scheduleFolderExpansion(position === 'inside' ? target.id : null)
+  if (!position) {
+    dropIndicator.value = undefined
+    return
+  }
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   dropIndicator.value = { id: target.id, position }
@@ -195,6 +225,7 @@ function dragOver(event: DragEvent, target: DropTarget) {
 
 function dragLeave(event: DragEvent, id: string | null) {
   if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return
+  if (pendingExpansion?.id === id) cancelFolderExpansion()
   if (dropIndicator.value?.id === id) dropIndicator.value = undefined
 }
 
@@ -210,10 +241,7 @@ async function dropItem(event: DragEvent, target: DropTarget) {
   event.preventDefault()
 
   const destination = position === 'inside' ? target.id : target.parent
-  const siblings = item.kind === 'folder'
-    ? folders.value.filter(folder => !folder.archived && folder.parent_id === destination)
-    : pages.value.filter(page => page.folder_id === destination)
-  const before = siblings.map(({ id }) => id)
+  const before = (childrenByParent.value.get(destination) ?? []).map(({ id }) => id)
   const ids = before.filter(id => id !== item.id)
   const index = position === 'inside' ? ids.length : ids.findIndex(id => id === target.id)
   if (index < 0) return
@@ -226,21 +254,20 @@ async function dropItem(event: DragEvent, target: DropTarget) {
     const { revision } = await reorderWorkspace({
       kind: item.kind, item_id: item.id, source_id: item.parent, destination_id: destination, item_ids: ids,
     })
-    const positions = new Map(ids.map((id, index) => [id, index]))
-    const byPosition = (a: { id: string }, b: { id: string }) =>
-      (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1)
-    if (item.kind === 'folder') {
-      folders.value = folders.value
-        .map(folder => folder.id === item.id ? { ...folder, parent_id: destination } : folder)
-        .sort(byPosition)
-    } else {
-      pages.value = pages.value
-        .map(page => page.id === item.id ? { ...page, folder_id: destination } : page)
-        .sort(byPosition)
-      const open = currentPage.value
-      if (open?.id === item.id && item.parent !== destination && open.revision + 1 === revision) {
-        currentPage.value = { ...open, folder_id: destination, revision }
-      }
+    const positions = new Map(ids.map((id, index) => [id, index + 1]))
+    folders.value = folders.value.map(folder => {
+      const sortOrder = positions.get(folder.id)
+      if (sortOrder === undefined) return folder
+      return { ...folder, parent_id: destination, sort_order: sortOrder }
+    })
+    pages.value = pages.value.map(page => {
+      const sortOrder = positions.get(page.id)
+      if (sortOrder === undefined) return page
+      return { ...page, folder_id: destination, sort_order: sortOrder }
+    })
+    const open = currentPage.value
+    if (item.kind === 'page' && open?.id === item.id && item.parent !== destination && open.revision + 1 === revision) {
+      currentPage.value = { ...open, folder_id: destination, revision, sort_order: positions.get(item.id) ?? null }
     }
     revealFolder(destination)
   } catch (cause) {
@@ -270,7 +297,10 @@ onMounted(async () => {
     loading.value = false
   }
 })
-onScopeDispose(() => workspaceRequest.abort())
+onScopeDispose(() => {
+  cancelFolderExpansion()
+  workspaceRequest.abort()
+})
 
 watch(pageId, () => {
   pageActionError.value = ''
@@ -357,15 +387,18 @@ async function create() {
   }
 }
 
-function upsertPage({ id, title, folder_id, archived }: Page) {
+function upsertPage({ id, title, folder_id, archived, sort_order }: Page) {
   const list = archived ? archivedPages : pages
   const otherList = archived ? pages : archivedPages
   otherList.value = otherList.value.filter((page) => page.id !== id)
   const index = list.value.findIndex((page) => page.id === id)
   if (index < 0) {
-    list.value.push({ id, title, folder_id })
+    list.value.push({ id, title, folder_id, sort_order })
   } else {
-    list.value[index] = { id, title, folder_id }
+    const existing = list.value[index]
+    list.value[index] = {
+      id, title, folder_id, sort_order: existing?.folder_id === folder_id ? existing.sort_order : sort_order,
+    }
   }
 }
 

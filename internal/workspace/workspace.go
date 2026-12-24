@@ -31,25 +31,28 @@ func New(pool *pgxpool.Pool, accounts *auth.Service, logger *slog.Logger) *Servi
 }
 
 type folder struct {
-	ID       string  `json:"id" format:"uuid"`
-	ParentID *string `json:"parent_id" format:"uuid"`
-	Name     string  `json:"name"`
-	Archived bool    `json:"archived"`
+	ID        string  `json:"id" format:"uuid"`
+	ParentID  *string `json:"parent_id" format:"uuid"`
+	Name      string  `json:"name"`
+	Archived  bool    `json:"archived"`
+	SortOrder *int64  `json:"sort_order"`
 }
 
 type pageSummary struct {
-	ID       string  `json:"id" format:"uuid"`
-	FolderID *string `json:"folder_id" format:"uuid"`
-	Title    string  `json:"title"`
+	ID        string  `json:"id" format:"uuid"`
+	FolderID  *string `json:"folder_id" format:"uuid"`
+	Title     string  `json:"title"`
+	SortOrder *int64  `json:"sort_order"`
 }
 
 type page struct {
-	ID       string  `json:"id" format:"uuid"`
-	FolderID *string `json:"folder_id" format:"uuid"`
-	Title    string  `json:"title"`
-	Markdown string  `json:"markdown"`
-	Revision int32   `json:"revision"`
-	Archived bool    `json:"archived"`
+	ID        string  `json:"id" format:"uuid"`
+	FolderID  *string `json:"folder_id" format:"uuid"`
+	Title     string  `json:"title"`
+	Markdown  string  `json:"markdown"`
+	Revision  int32   `json:"revision"`
+	Archived  bool    `json:"archived"`
+	SortOrder *int64  `json:"sort_order"`
 }
 
 type workspaceResponse struct {
@@ -189,24 +192,27 @@ func (s *Service) list(ctx context.Context, _ *struct{}) (*workspaceResponse, er
 	if err != nil {
 		return nil, err
 	}
-	pages, err := s.queries.ListPages(ctx, owner)
+	items, err := s.queries.ListWorkspaceItems(ctx, owner)
 	if err != nil {
-		return nil, s.databaseError(ctx, "list pages", err)
-	}
-	folders, err := s.queries.ListFolders(ctx, owner)
-	if err != nil {
-		return nil, s.databaseError(ctx, "list folders", err)
+		return nil, s.databaseError(ctx, "list workspace", err)
 	}
 	out := &workspaceResponse{}
-	out.Body.Folders = make([]folder, 0, len(folders))
+	out.Body.Folders = []folder{}
 	out.Body.Pages = []pageSummary{}
 	out.Body.ArchivedPages = []pageSummary{}
-	for _, f := range folders {
-		out.Body.Folders = append(out.Body.Folders, folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived})
-	}
-	for _, p := range pages {
-		summary := pageSummary{p.ID.String(), optionalID(p.FolderID), p.Title}
-		if p.Archived {
+	for _, item := range items {
+		if item.IsFolder {
+			out.Body.Folders = append(out.Body.Folders, folder{
+				ID: item.ID.String(), ParentID: optionalID(item.ParentID), Name: item.Label,
+				Archived: item.Archived, SortOrder: optionalSortOrder(item.SortOrder),
+			})
+			continue
+		}
+		summary := pageSummary{
+			ID: item.ID.String(), FolderID: optionalID(item.ParentID), Title: item.Label,
+			SortOrder: optionalSortOrder(item.SortOrder),
+		}
+		if item.Archived {
 			out.Body.ArchivedPages = append(out.Body.ArchivedPages, summary)
 		} else {
 			out.Body.Pages = append(out.Body.Pages, summary)
@@ -252,34 +258,26 @@ func (s *Service) reorder(ctx context.Context, input *reorderInput) (*reorderRes
 	}
 	defer tx.Rollback(ctx)
 	queries := s.queries.WithTx(tx)
-	// Serialize drag operations even when two pages are moved into an empty folder.
+	// Serialize drag operations even when two items are moved into an empty folder.
 	if _, err := queries.LockWorkspaceOrder(ctx, owner); err != nil {
 		return nil, s.databaseError(ctx, "lock workspace order", err)
 	}
 
-	out := &reorderResponse{}
-	var changed bool
-	if input.Body.Kind == "folder" {
-		var count int64
-		count, err = queries.ReorderFolders(ctx, generated.ReorderFoldersParams{
-			OwnerID: owner, ItemID: item, SourceID: source, DestinationID: destination, ItemIds: ids,
-		})
-		changed = count > 0
-	} else {
-		out.Body.Revision, err = queries.ReorderPages(ctx, generated.ReorderPagesParams{
-			OwnerID: owner, ItemID: item, SourceID: source, DestinationID: destination, ItemIds: ids,
-		})
-		changed = out.Body.Revision > 0
-	}
+	revision, err := queries.ReorderWorkspace(ctx, generated.ReorderWorkspaceParams{
+		OwnerID: owner, ItemID: item, SourceID: source, DestinationID: destination,
+		ItemIds: ids, IsFolder: input.Body.Kind == "folder",
+	})
 	if err != nil {
 		return nil, s.databaseError(ctx, "reorder workspace", err)
 	}
-	if !changed {
+	if revision < 0 {
 		return nil, huma.Error409Conflict("The item could not be moved to that location. The workspace will be refreshed.")
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, s.databaseError(ctx, "commit workspace order", err)
 	}
+	out := &reorderResponse{}
+	out.Body.Revision = revision
 	return out, nil
 }
 
@@ -303,7 +301,10 @@ func (s *Service) createFolder(ctx context.Context, input *createFolderInput) (*
 	if err != nil {
 		return nil, s.databaseError(ctx, "create folder", err)
 	}
-	return &folderResponse{Body: folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived}}, nil
+	return &folderResponse{Body: folder{
+		ID: f.ID.String(), ParentID: optionalID(f.ParentID), Name: f.Name,
+		Archived: f.Archived, SortOrder: optionalSortOrder(f.SortOrder),
+	}}, nil
 }
 
 func (s *Service) setFolderArchived(ctx context.Context, input *setFolderArchivedInput) (*folderResponse, error) {
@@ -324,7 +325,10 @@ func (s *Service) setFolderArchived(ctx context.Context, input *setFolderArchive
 	if err != nil {
 		return nil, s.databaseError(ctx, "change folder archive state", err)
 	}
-	return &folderResponse{Body: folder{f.ID.String(), optionalID(f.ParentID), f.Name, f.Archived}}, nil
+	return &folderResponse{Body: folder{
+		ID: f.ID.String(), ParentID: optionalID(f.ParentID), Name: f.Name,
+		Archived: f.Archived, SortOrder: optionalSortOrder(f.SortOrder),
+	}}, nil
 }
 
 func (s *Service) deleteFolder(ctx context.Context, input *folderIDInput) (*struct{}, error) {
@@ -477,7 +481,7 @@ func (s *Service) pageMutationConflict(ctx context.Context, owner, id pgtype.UUI
 func respondPage(p generated.Page) *pageResponse {
 	return &pageResponse{Body: page{
 		ID: p.ID.String(), FolderID: optionalID(p.FolderID), Title: p.Title,
-		Markdown: p.Markdown, Revision: p.Revision, Archived: p.Archived,
+		Markdown: p.Markdown, Revision: p.Revision, Archived: p.Archived, SortOrder: optionalSortOrder(p.SortOrder),
 	}}
 }
 
@@ -495,6 +499,13 @@ func optionalID(id pgtype.UUID) *string {
 	}
 	value := id.String()
 	return &value
+}
+
+func optionalSortOrder(order pgtype.Int8) *int64 {
+	if !order.Valid {
+		return nil
+	}
+	return &order.Int64
 }
 
 func cleanName(value string) (string, error) {

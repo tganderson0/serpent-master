@@ -439,7 +439,13 @@ func TestAuthPostgres(t *testing.T) {
 		if movedPage["folder_id"] != secondFolder || movedPage["markdown"] != markdown || movedPage["revision"] != float64(3) {
 			t.Fatalf("unexpected moved page: %v", movedPage)
 		}
-		reorder("page", secondPage, secondFolder, nil, []string{secondPage}, next, 200)
+		reorder("page", secondPage, secondFolder, nil, []string{secondPage, secondFolder, firstFolder}, next, 200)
+		topLevel := decode(call(router, "GET", "/workspace", "", next, 200))
+		if topLevel["pages"].([]any)[0].(map[string]any)["sort_order"] != float64(1) ||
+			topLevel["folders"].([]any)[0].(map[string]any)["sort_order"] != float64(2) ||
+			topLevel["folders"].([]any)[1].(map[string]any)["sort_order"] != float64(3) {
+			t.Fatalf("top-level page and folders do not share an order: %v", topLevel)
+		}
 		if rootPage := decode(call(router, "GET", "/pages/"+secondPage, "", next, 200)); rootPage["folder_id"] != nil {
 			t.Fatalf("expected a top-level page: %v", rootPage)
 		}
@@ -448,7 +454,7 @@ func TestAuthPostgres(t *testing.T) {
 		nestedFolder := decode(call(router, "POST", "/folders", encode(map[string]any{
 			"name": "Nested", "parent_id": secondFolder,
 		}), next, 201))["id"].(string)
-		reorder("folder", secondFolder, nil, firstFolder, []string{secondFolder}, next, 200)
+		reorder("folder", secondFolder, nil, firstFolder, []string{firstPage, secondFolder}, next, 200)
 		reorder("folder", firstFolder, nil, nestedFolder, []string{firstFolder}, next, 409)
 		reorder("folder", secondFolder, nil, foreignFolder, []string{secondFolder}, next, 409)
 		reorder("folder", secondFolder, firstFolder, foreignFolder, []string{secondFolder}, next, 409)
@@ -467,10 +473,16 @@ func TestAuthPostgres(t *testing.T) {
 		if parentOf(secondFolder) != firstFolder || parentOf(nestedFolder) != secondFolder {
 			t.Fatalf("folder move did not preserve the subtree: %v", indexAfterMove["folders"])
 		}
-		reorder("folder", secondFolder, firstFolder, nil, []string{firstFolder, secondFolder}, next, 200)
+		reorder("folder", secondFolder, firstFolder, nil, []string{firstFolder, secondPage, secondFolder}, next, 200)
 		indexAfterMove = decode(call(router, "GET", "/workspace", "", next, 200))
 		if parentOf(secondFolder) != nil || parentOf(nestedFolder) != secondFolder {
 			t.Fatalf("folder move to top level did not preserve the subtree: %v", indexAfterMove["folders"])
+		}
+		// Reordering the folder around the page shares ranks without changing the page revision.
+		reorder("folder", secondFolder, nil, nil, []string{firstFolder, secondFolder}, next, 409)
+		reorder("folder", secondFolder, nil, nil, []string{firstFolder, secondFolder, secondPage}, next, 200)
+		if page := decode(call(router, "GET", "/pages/"+secondPage, "", next, 200)); page["sort_order"] != float64(3) || page["revision"] != float64(4) {
+			t.Fatalf("unexpected page after mixed reorder: %v", page)
 		}
 
 	}

@@ -15,7 +15,7 @@ const createFolder = `-- name: CreateFolder :one
 INSERT INTO folders (owner_id, parent_id, name)
 SELECT $1::uuid, $2::uuid, $3::text
 WHERE NOT workspace_folder_archived($1, $2)
-RETURNING id, parent_id, name, archived
+RETURNING id, parent_id, name, archived, sort_order
 `
 
 type CreateFolderParams struct {
@@ -25,10 +25,11 @@ type CreateFolderParams struct {
 }
 
 type CreateFolderRow struct {
-	ID       pgtype.UUID
-	ParentID pgtype.UUID
-	Name     string
-	Archived bool
+	ID        pgtype.UUID
+	ParentID  pgtype.UUID
+	Name      string
+	Archived  bool
+	SortOrder pgtype.Int8
 }
 
 func (q *Queries) CreateFolder(ctx context.Context, arg CreateFolderParams) (CreateFolderRow, error) {
@@ -39,6 +40,7 @@ func (q *Queries) CreateFolder(ctx context.Context, arg CreateFolderParams) (Cre
 		&i.ParentID,
 		&i.Name,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }
@@ -133,67 +135,42 @@ func (q *Queries) GetPage(ctx context.Context, arg GetPageParams) (Page, error) 
 	return i, err
 }
 
-const listFolders = `-- name: ListFolders :many
-SELECT id, parent_id, name, archived FROM folders WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, parent_id) ORDER BY sort_order NULLS LAST, lower(name), id
+const listWorkspaceItems = `-- name: ListWorkspaceItems :many
+SELECT id, parent_id, label, archived, sort_order, is_folder FROM (
+    SELECT id, parent_id, name AS label, archived, sort_order, true AS is_folder
+    FROM folders f WHERE f.owner_id = $1 AND NOT workspace_folder_archived(f.owner_id, f.parent_id)
+    UNION ALL
+    SELECT id, folder_id, title, archived, sort_order, false
+    FROM pages p WHERE p.owner_id = $1 AND NOT workspace_folder_archived(p.owner_id, p.folder_id)
+) AS items
+ORDER BY sort_order NULLS LAST, lower(label), id
 `
 
-type ListFoldersRow struct {
-	ID       pgtype.UUID
-	ParentID pgtype.UUID
-	Name     string
-	Archived bool
+type ListWorkspaceItemsRow struct {
+	ID        pgtype.UUID
+	ParentID  pgtype.UUID
+	Label     string
+	Archived  bool
+	SortOrder pgtype.Int8
+	IsFolder  bool
 }
 
-func (q *Queries) ListFolders(ctx context.Context, ownerID pgtype.UUID) ([]ListFoldersRow, error) {
-	rows, err := q.db.Query(ctx, listFolders, ownerID)
+func (q *Queries) ListWorkspaceItems(ctx context.Context, ownerID pgtype.UUID) ([]ListWorkspaceItemsRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceItems, ownerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListFoldersRow
+	var items []ListWorkspaceItemsRow
 	for rows.Next() {
-		var i ListFoldersRow
+		var i ListWorkspaceItemsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ParentID,
-			&i.Name,
+			&i.Label,
 			&i.Archived,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPages = `-- name: ListPages :many
-SELECT id, folder_id, title, archived FROM pages WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, folder_id) ORDER BY sort_order NULLS LAST, lower(title), id
-`
-
-type ListPagesRow struct {
-	ID       pgtype.UUID
-	FolderID pgtype.UUID
-	Title    string
-	Archived bool
-}
-
-func (q *Queries) ListPages(ctx context.Context, ownerID pgtype.UUID) ([]ListPagesRow, error) {
-	rows, err := q.db.Query(ctx, listPages, ownerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListPagesRow
-	for rows.Next() {
-		var i ListPagesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.FolderID,
-			&i.Title,
-			&i.Archived,
+			&i.SortOrder,
+			&i.IsFolder,
 		); err != nil {
 			return nil, err
 		}
@@ -215,7 +192,7 @@ func (q *Queries) LockWorkspaceOrder(ctx context.Context, id pgtype.UUID) (pgtyp
 	return id, err
 }
 
-const reorderFolders = `-- name: ReorderFolders :one
+const reorderWorkspace = `-- name: ReorderWorkspace :one
 WITH RECURSIVE ancestors AS (
     SELECT f.id, f.parent_id, f.archived FROM folders f
     WHERE f.owner_id = $1 AND f.id = $2::uuid
@@ -223,92 +200,74 @@ WITH RECURSIVE ancestors AS (
     SELECT f.id, f.parent_id, f.archived FROM folders f
     JOIN ancestors a ON f.id = a.parent_id
     WHERE f.owner_id = $1
-), candidates AS MATERIALIZED (
+), candidate_folders AS MATERIALIZED (
     SELECT f.id FROM folders f
     WHERE f.owner_id = $1 AND NOT f.archived
       AND NOT workspace_folder_archived(f.owner_id, f.parent_id)
-      AND (f.parent_id IS NOT DISTINCT FROM $2::uuid OR f.id = $3)
-      AND (f.id <> $3 OR f.parent_id IS NOT DISTINCT FROM $4::uuid)
+      AND CASE WHEN $3::boolean AND f.id = $4
+          THEN f.parent_id IS NOT DISTINCT FROM $5::uuid
+          ELSE f.parent_id IS NOT DISTINCT FROM $2::uuid END
     ORDER BY f.id FOR UPDATE
-), requested AS (
-    SELECT id, position FROM unnest($5::uuid[]) WITH ORDINALITY AS items(id, position)
-), updated AS (
-    UPDATE folders SET parent_id = $2::uuid, sort_order = requested.position
-    FROM requested JOIN candidates USING (id)
-    WHERE folders.owner_id = $1 AND folders.id = candidates.id
-      AND $3 IN (SELECT candidates.id FROM candidates)
-      AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM ancestors))
-      AND NOT EXISTS (SELECT 1 FROM ancestors a WHERE a.archived OR a.id = $3)
-      AND (SELECT count(*) FROM candidates) = (SELECT count(*) FROM requested)
-      AND (SELECT count(*) FROM candidates) = (SELECT count(DISTINCT id) FROM requested JOIN candidates USING (id))
-    RETURNING folders.id
-)
-SELECT count(*) FROM updated
-`
-
-type ReorderFoldersParams struct {
-	OwnerID       pgtype.UUID
-	DestinationID pgtype.UUID
-	ItemID        pgtype.UUID
-	SourceID      pgtype.UUID
-	ItemIds       []pgtype.UUID
-}
-
-func (q *Queries) ReorderFolders(ctx context.Context, arg ReorderFoldersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, reorderFolders,
-		arg.OwnerID,
-		arg.DestinationID,
-		arg.ItemID,
-		arg.SourceID,
-		arg.ItemIds,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const reorderPages = `-- name: ReorderPages :one
-WITH candidates AS MATERIALIZED (
+), candidate_pages AS MATERIALIZED (
     SELECT p.id FROM pages p
     WHERE p.owner_id = $1 AND NOT p.archived
       AND NOT workspace_folder_archived(p.owner_id, p.folder_id)
-      AND (p.folder_id IS NOT DISTINCT FROM $2::uuid OR p.id = $3)
-      AND (p.id <> $3 OR p.folder_id IS NOT DISTINCT FROM $4::uuid)
+      AND CASE WHEN NOT $3::boolean AND p.id = $4
+          THEN p.folder_id IS NOT DISTINCT FROM $5::uuid
+          ELSE p.folder_id IS NOT DISTINCT FROM $2::uuid END
     ORDER BY p.id FOR UPDATE
+), candidates AS (
+    SELECT f.id, true AS is_folder FROM candidate_folders f
+    UNION ALL
+    SELECT p.id, false FROM candidate_pages p
 ), requested AS (
-    SELECT id, position FROM unnest($5::uuid[]) WITH ORDINALITY AS items(id, position)
-), updated AS (
+    SELECT id, position FROM unnest($6::uuid[]) WITH ORDINALITY AS items(id, position)
+), placements AS MATERIALIZED (
+    SELECT c.id, c.is_folder, r.position
+    FROM candidates c JOIN requested r ON r.id = c.id
+    WHERE EXISTS (
+        SELECT 1 FROM candidates item WHERE item.id = $4 AND item.is_folder = $3
+    )
+    AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM ancestors))
+    AND NOT EXISTS (
+        SELECT 1 FROM ancestors a WHERE a.archived OR ($3 AND a.id = $4)
+    )
+    AND (SELECT count(*) FROM candidates) = (SELECT count(*) FROM requested)
+    AND (SELECT count(*) FROM candidates) = (
+        SELECT count(DISTINCT sibling.id) FROM candidates sibling JOIN requested r ON r.id = sibling.id
+    )
+), updated_folders AS (
+    UPDATE folders SET parent_id = $2::uuid, sort_order = placements.position
+    FROM placements
+    WHERE folders.owner_id = $1 AND placements.is_folder AND folders.id = placements.id
+    RETURNING folders.id
+), updated_pages AS (
     UPDATE pages
-    SET sort_order = requested.position,
+    SET sort_order = placements.position,
         folder_id = $2::uuid,
         revision = revision + CASE WHEN folder_id IS DISTINCT FROM $2::uuid THEN 1 ELSE 0 END
-    FROM requested JOIN candidates USING (id)
-    WHERE pages.owner_id = $1 AND pages.id = candidates.id
-      AND $3 IN (SELECT candidates.id FROM candidates)
-      AND (SELECT count(*) FROM candidates) = (SELECT count(*) FROM requested)
-      AND (SELECT count(*) FROM candidates) = (SELECT count(DISTINCT id) FROM requested JOIN candidates USING (id))
-      AND ($2::uuid IS NULL OR EXISTS (
-          SELECT 1 FROM folders f
-          WHERE f.owner_id = $1 AND f.id = $2::uuid
-            AND NOT workspace_folder_archived(f.owner_id, f.id)
-      ))
-    RETURNING CASE WHEN pages.id = $3 THEN pages.revision ELSE 0 END AS moved_revision
+    FROM placements
+    WHERE pages.owner_id = $1 AND NOT placements.is_folder AND pages.id = placements.id
+    RETURNING CASE WHEN NOT $3 AND pages.id = $4 THEN pages.revision ELSE 0 END AS moved_revision
 )
-SELECT coalesce(max(moved_revision), 0)::int FROM updated
+SELECT CASE WHEN EXISTS (SELECT 1 FROM updated_folders) OR EXISTS (SELECT 1 FROM updated_pages)
+    THEN coalesce((SELECT max(moved_revision) FROM updated_pages), 0) ELSE -1 END::int
 `
 
-type ReorderPagesParams struct {
+type ReorderWorkspaceParams struct {
 	OwnerID       pgtype.UUID
 	DestinationID pgtype.UUID
+	IsFolder      bool
 	ItemID        pgtype.UUID
 	SourceID      pgtype.UUID
 	ItemIds       []pgtype.UUID
 }
 
-func (q *Queries) ReorderPages(ctx context.Context, arg ReorderPagesParams) (int32, error) {
-	row := q.db.QueryRow(ctx, reorderPages,
+func (q *Queries) ReorderWorkspace(ctx context.Context, arg ReorderWorkspaceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, reorderWorkspace,
 		arg.OwnerID,
 		arg.DestinationID,
+		arg.IsFolder,
 		arg.ItemID,
 		arg.SourceID,
 		arg.ItemIds,
@@ -322,7 +281,7 @@ const setFolderArchived = `-- name: SetFolderArchived :one
 UPDATE folders SET archived = $1
 WHERE owner_id = $2 AND id = $3
   AND NOT workspace_folder_archived(owner_id, parent_id)
-RETURNING id, parent_id, name, archived
+RETURNING id, parent_id, name, archived, sort_order
 `
 
 type SetFolderArchivedParams struct {
@@ -332,10 +291,11 @@ type SetFolderArchivedParams struct {
 }
 
 type SetFolderArchivedRow struct {
-	ID       pgtype.UUID
-	ParentID pgtype.UUID
-	Name     string
-	Archived bool
+	ID        pgtype.UUID
+	ParentID  pgtype.UUID
+	Name      string
+	Archived  bool
+	SortOrder pgtype.Int8
 }
 
 func (q *Queries) SetFolderArchived(ctx context.Context, arg SetFolderArchivedParams) (SetFolderArchivedRow, error) {
@@ -346,6 +306,7 @@ func (q *Queries) SetFolderArchived(ctx context.Context, arg SetFolderArchivedPa
 		&i.ParentID,
 		&i.Name,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }

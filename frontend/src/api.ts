@@ -417,6 +417,8 @@ export interface components {
             name: string;
             /** Format: uuid */
             parent_id: string | null;
+            /** Format: int64 */
+            sort_order: number | null;
         };
         OptionsResponseBody: {
             /**
@@ -442,6 +444,8 @@ export interface components {
             markdown: string;
             /** Format: int32 */
             revision: number;
+            /** Format: int64 */
+            sort_order: number | null;
             title: string;
         };
         PageSummary: {
@@ -449,6 +453,8 @@ export interface components {
             folder_id: string | null;
             /** Format: uuid */
             id: string;
+            /** Format: int64 */
+            sort_order: number | null;
             title: string;
         };
         PublicUser: {
