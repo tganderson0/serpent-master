@@ -120,7 +120,7 @@ function receivePreview(event: Event) {
     <div v-if="!monster || changing" class="text-xs font-bold uppercase tracking-wider">D&amp;D Beyond</div>
     <div v-if="url && !changing && (!monster || editing || !snapshot)" class="flex flex-wrap items-center gap-3">
       <a v-if="!monster" class="min-w-0 flex-auto break-all underline" :class="{ capitalize: !preview }" :href="url" target="_blank" rel="noopener noreferrer"
-        :title="url">{{ preview?.title || title }} ↗</a>
+        :data-tooltip="url">{{ preview?.title || title }} ↗</a>
       <button v-if="editing || !snapshot" type="button" class="beyond-primary"
         :key="url + editing" :data-beyond-preview="url" :disabled="loading"
         @click="requestPreview" @beyond-result="receivePreview">

@@ -364,22 +364,22 @@ async function playPlaylistSong(index: number) {
         <JellyfinCover v-if="selection.id" :id="selection.id" :kind="selection.kind" class="size-14" />
         <div class="min-w-0">
           <div class="text-xs font-medium text-slate-600 dark:text-slate-300">Jellyfin{{ isPlaylist ? ' playlist' : '' }}</div>
-          <div class="truncate font-semibold" :title="selection.label">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
+          <div class="truncate font-semibold" :data-tooltip="selection.label">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
         </div>
       </div>
     </div>
 
     <div v-if="selection.id" class="grid min-w-0 gap-2">
-      <div v-if="song" class="truncate text-center" :title="mediaLabel(song)" aria-live="polite">{{ mediaLabel(song) }}</div>
+      <div v-if="song" class="truncate text-center" :data-tooltip="mediaLabel(song)" aria-live="polite">{{ mediaLabel(song) }}</div>
       <div class="flex items-center justify-center gap-2" role="group" aria-label="Playback controls">
-        <button v-if="isPlaylist" type="button" class="playback-toggle" title="Shuffle playlist"
+        <button v-if="isPlaylist" type="button" class="playback-toggle" data-tooltip="Shuffle playlist"
           aria-label="Shuffle playlist" :aria-pressed="shuffle" :disabled="queueBusy" @click="toggleShuffle">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">
             <path d="M3 6h3c4 0 6 12 10 12h5m-3-3 3 3-3 3M3 18h3c1.5 0 2.7-1.7 3.8-4m4.4-4c1.1-2.3 2.3-4 3.8-4h3m-3-3 3 3-3 3" />
           </svg>
         </button>
-        <button v-if="playID && song" type="button" class="playback-toggle" title="Previous track" aria-label="Previous track"
+        <button v-if="playID && song" type="button" class="playback-toggle" data-tooltip="Previous track" aria-label="Previous track"
           :disabled="!canGoBack || queueBusy" @click="movePlaylist(-1)">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">
@@ -387,7 +387,7 @@ async function playPlaylistSong(index: number) {
           </svg>
         </button>
         <button v-if="playID || songs.length || queueOffset !== null" type="button" class="playback-toggle"
-          :title="playLabel" :aria-label="playLabel" :disabled="!playID && queueBusy"
+          :data-tooltip="playLabel" :aria-label="playLabel" :disabled="!playID && queueBusy"
           @click="playID ? togglePlayback() : movePlaylist(1)">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
             <path v-if="playID && playing" d="M5 4h5v16H5zM14 4h5v16h-5z" />
@@ -395,14 +395,14 @@ async function playPlaylistSong(index: number) {
           </svg>
         </button>
         <span v-else>This playlist has no songs.</span>
-        <button v-if="playID && song" type="button" class="playback-toggle" title="Next track" aria-label="Next track"
+        <button v-if="playID && song" type="button" class="playback-toggle" data-tooltip="Next track" aria-label="Next track"
           :disabled="!canAdvance || queueBusy" @click="movePlaylist(1)">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">
             <path d="M19 5v14M5 5l10 7-10 7Z" />
           </svg>
         </button>
-        <button type="button" class="playback-toggle" :title="repeatLabel" :aria-label="repeatLabel"
+        <button type="button" class="playback-toggle" :data-tooltip="repeatLabel" :aria-label="repeatLabel"
           :data-active="repeatMode !== 'off'" @click="cycleRepeat">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">

@@ -14,7 +14,7 @@ function copyButton(heading: HeadingLink, copy: (id: string) => void) {
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'copy-heading-link'
-  button.title = 'Copy link to heading'
+  button.dataset.tooltip = 'Copy link to heading'
   button.setAttribute('aria-label', `Copy link to heading: ${heading.title}`)
   button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.75" stroke-linecap="round" width="16" height="16">

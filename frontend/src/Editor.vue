@@ -522,7 +522,7 @@ function downloadMarkdown() {
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 class="min-w-0 flex-1 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{{ title }}</h2>
         <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
-        <button v-if="!page.archived" type="button" aria-label="Edit page" title="Edit page"
+        <button v-if="!page.archived" type="button" aria-label="Edit page" data-tooltip="Edit page"
           class="page-action-icon border border-slate-300 dark:border-slate-600"
           :disabled="!ready || busy || opening || pageActionBusy" @click="setEditing(true)">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
@@ -530,7 +530,7 @@ function downloadMarkdown() {
           </svg>
         </button>
         <button ref="pageActionsButton" type="button" aria-label="Page actions" aria-haspopup="dialog"
-          title="Page actions" class="page-action-icon border border-slate-300 dark:border-slate-600"
+          data-tooltip="Page actions" class="page-action-icon border border-slate-300 dark:border-slate-600"
           :disabled="pageActionBusy" @click="pageActionsDialog?.showModal()">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
             <circle cx="5" cy="12" r="1.75" />
@@ -543,10 +543,10 @@ function downloadMarkdown() {
           <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
             <div class="min-w-0">
               <h3 id="page-actions-title" class="text-lg font-semibold">Page actions</h3>
-              <p class="truncate text-sm text-slate-600 dark:text-slate-400" :title="title">{{ title }}</p>
+              <p class="truncate text-sm text-slate-600 dark:text-slate-400" :data-tooltip="title">{{ title }}</p>
             </div>
             <form method="dialog">
-              <button type="submit" aria-label="Close" title="Close" autofocus class="page-action-icon">
+              <button type="submit" aria-label="Close" data-tooltip="Close" autofocus class="page-action-icon">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" class="size-5">
                   <path d="m6 6 12 12M18 6 6 18" />
                 </svg>
@@ -599,7 +599,7 @@ function downloadMarkdown() {
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <button type="button" class="page-edit-icon border-slate-300 dark:border-slate-600"
-            aria-label="View page" title="View page" :disabled="busy || opening" @click="setEditing(false)">
+            aria-label="View page" data-tooltip="View page" :disabled="busy || opening" @click="setEditing(false)">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
               <circle cx="12" cy="12" r="2.5" />
@@ -607,21 +607,21 @@ function downloadMarkdown() {
           </button>
           <input ref="fileInput" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden @change="openMarkdown">
           <button type="button" class="page-edit-icon border-slate-300 dark:border-slate-600"
-            aria-label="Open Markdown" title="Open Markdown" :disabled="busy || opening" @click="fileInput?.click()">
+            aria-label="Open Markdown" data-tooltip="Open Markdown" :disabled="busy || opening" @click="fileInput?.click()">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M3 18V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v2M3 18l3-7h16l-3 7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
             </svg>
           </button>
           <button type="submit" class="page-edit-icon page-save-button page-save-continue"
             aria-label="Save and continue editing" aria-keyshortcuts="Meta+S Control+S"
-            title="Save and continue editing (⌘S / Ctrl+S)" :disabled="!canSaveEdits">
+            data-tooltip="Save and continue editing (⌘S / Ctrl+S)" :disabled="!canSaveEdits">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z" />
               <path d="M7 3v5h9V3M7 21v-8h10v8" />
             </svg>
           </button>
           <button type="button" class="page-edit-icon page-save-button page-save-publish"
-            aria-label="Save &amp; publish" title="Save &amp; publish" :disabled="!canSaveEdits" @click="saveEdits(true)">
+            aria-label="Save &amp; publish" data-tooltip="Save &amp; publish" :disabled="!canSaveEdits" @click="saveEdits(true)">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M10 18H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h11l3 3v5M6 2v5h8V2M6 18v-6h5" />
               <path d="M11 17s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z" />

@@ -17,7 +17,7 @@ const options = [
     />
     <button v-for="option in options" :key="option.value" type="button"
       :aria-label="option.label" :aria-pressed="preference === option.value"
-      :title="option.value === 'system' ? 'Use system appearance' : option.label + ' mode'"
+      :data-tooltip="option.value === 'system' ? 'Use system appearance' : option.label + ' mode'"
       class="relative grid size-7 place-items-center rounded-full text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-sky-600 aria-pressed:text-slate-950 dark:text-slate-400 dark:hover:text-white dark:focus-visible:outline-sky-400 dark:aria-pressed:text-white"
       @click="setThemePreference(option.value)">
         <svg v-if="option.value === 'light'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"

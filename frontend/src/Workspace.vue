@@ -705,7 +705,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <button v-if="!loading && !workspaceError" type="button"
           class="inline-flex items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           :aria-label="navigatorOpen ? 'Hide navigator' : 'Show navigator'"
-          :title="navigatorOpen ? 'Hide navigator' : 'Show navigator'"
+          :data-tooltip="navigatorOpen ? 'Hide navigator' : 'Show navigator'"
           :aria-expanded="navigatorOpen" aria-controls="workspace-navigator"
           @click="navigatorOpen = !navigatorOpen">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -718,7 +718,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
       <h1 class="sr-only">Workspace</h1>
       <div class="flex items-center gap-2">
         <button v-if="searchAvailable" type="button" aria-label="Search workspace" aria-haspopup="dialog"
-          aria-controls="workspace-search" aria-keyshortcuts="Meta+K Control+K" title="Search workspace (⌘K / Ctrl+K)"
+          aria-controls="workspace-search" aria-keyshortcuts="Meta+K Control+K" data-tooltip="Search workspace (⌘K / Ctrl+K)"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           @click="openSearch">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -727,7 +727,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
           </svg>
         </button>
         <RouterLink v-if="!loading && !signedOut" :to="{ name: 'settings' }"
-          aria-label="Settings" title="Settings"
+          aria-label="Settings" data-tooltip="Settings"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" class="size-5">
@@ -741,7 +741,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <button v-if="currentPage" type="button"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           :aria-label="outlineOpen ? 'Hide table of contents' : 'Show table of contents'"
-          :title="outlineOpen ? 'Hide table of contents' : 'Show table of contents'"
+          :data-tooltip="outlineOpen ? 'Hide table of contents' : 'Show table of contents'"
           :aria-expanded="outlineOpen" aria-controls="page-outline" @click="outlineOpen = !outlineOpen">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" class="size-5">
@@ -795,7 +795,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                     text-slate-600 hover:bg-slate-200 aria-pressed:bg-slate-200 aria-pressed:text-slate-950
                     dark:text-slate-300 dark:hover:bg-slate-700 dark:aria-pressed:bg-slate-700 dark:aria-pressed:text-slate-100"
                   :class="dropClass(null)" :aria-pressed="activeFolder === null"
-                  aria-label="Workspace top level" title="Workspace top level"
+                  aria-label="Workspace top level" data-tooltip="Workspace top level"
                   @click="selectFolder(null); createMenuOpen = false"
                   @dragover="dragOver($event, { kind: 'folder', id: null, parent: null })"
                   @dragleave="dragLeave($event, null)"
@@ -806,7 +806,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                   </svg>
                   <span class="truncate">{{ dragged && dragged.parent !== null ? 'Drop at top level' : 'Workspace' }}</span>
                 </button>
-                <button ref="createButton" type="button" aria-label="Create new item" title="Create new item"
+                <button ref="createButton" type="button" aria-label="Create new item" data-tooltip="Create new item"
                   :aria-expanded="createMenuOpen" aria-controls="workspace-create-options"
                   class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-slate-200 dark:hover:bg-slate-700"
                   :disabled="busy || reordering" @click="createMenuOpen = !createMenuOpen"
@@ -850,7 +850,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                     <template v-if="row.kind === 'folder'">
                       <button type="button" class="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1.5 text-left
                         hover:bg-slate-200 dark:hover:bg-slate-700"
-                        :aria-expanded="expandedFolders.has(row.id)" :title="row.label" :disabled="busy"
+                        :aria-expanded="expandedFolders.has(row.id)" :data-tooltip="row.label" :disabled="busy"
                         @click="toggleFolder(row.id); createMenuOpen = false">
                         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
                           stroke-linecap="round" stroke-linejoin="round" class="size-3 shrink-0 text-slate-500 dark:text-slate-400"
@@ -861,7 +861,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                         </svg>
                         <span class="truncate">{{ row.label }}</span>
                       </button>
-                      <button type="button" aria-haspopup="dialog" :aria-label="`Actions for ${row.label}`" title="Folder actions"
+                      <button type="button" aria-haspopup="dialog" :aria-label="`Actions for ${row.label}`" data-tooltip="Folder actions"
                         class="grid w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-600"
                         :disabled="busy || pageActionBusy || reordering" @click="openFolderActions(row.folder)">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-4">
@@ -870,7 +870,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
                       </button>
                     </template>
                     <RouterLink v-else :to="{ name: 'workspace', params: { pageId: row.id } }"
-                      class="workspace-tree-page" :title="row.label" :draggable="false">
+                      class="workspace-tree-page" :data-tooltip="row.label" :draggable="false">
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
                         stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
                         <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" />
@@ -949,7 +949,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
           autocomplete="off" placeholder="Search folders and pages…"
           class="min-w-0 flex-1 bg-transparent py-1.5 text-lg outline-none"
           @keydown.down.prevent="moveSearchSelection(1)" @keydown.up.prevent="moveSearchSelection(-1)">
-        <button type="button" aria-label="Close search" title="Close search (Esc)"
+        <button type="button" aria-label="Close search" data-tooltip="Close search (Esc)"
           class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           @click="searchDialog?.close()">Esc</button>
       </form>

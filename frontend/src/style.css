@@ -13,3 +13,10 @@
     @apply bg-slate-950 text-slate-100;
   }
 }
+
+.app-tooltip {
+  @apply pointer-events-none fixed m-0 rounded-md bg-slate-900 px-2 py-1 text-sm text-white shadow-md dark:bg-slate-100 dark:text-slate-950;
+  inset: auto;
+  max-width: min(22rem, calc(100vw - 12px));
+  overflow-wrap: anywhere;
+}

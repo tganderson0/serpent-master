@@ -3,6 +3,7 @@ import { createApp, h } from 'vue'
 import { createRouter, createWebHistory, RouterView } from 'vue-router'
 import Home from './Home.vue'
 import { useAuth } from './stores/auth'
+import { installTooltips } from './tooltips'
 import './style.css'
 
 const router = createRouter({
@@ -34,4 +35,5 @@ router.beforeEach(async (to) => {
   }
 })
 
+installTooltips()
 createApp(RouterView).use(pinia).use(router).mount('#app')
