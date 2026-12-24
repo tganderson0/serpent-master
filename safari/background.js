@@ -1,9 +1,12 @@
-const editor = 'http://localhost:5173'
+const editorOrigins = new Set([
+  'http://localhost:5173',
+  'https://docs.serpentsoftheeast.com',
+])
 
 browser.runtime.onMessage.addListener((message, sender) => {
   if (!sender.tab || sender.frameId !== 0 || !sender.url) return
   const source = new URL(sender.url)
-  if (source.origin !== editor || !/^\/editor(?:\/|$)/.test(source.pathname)) return
+  if (!editorOrigins.has(source.origin) || !/^\/editor(?:\/|$)/.test(source.pathname)) return
   const match = /^https:\/\/(?:www\.)?dndbeyond\.com\/(spells|monsters|magic-items)\/(\d+)(?:-[a-zA-Z0-9_-]+)?\/?(?:[?#].*)?$/.exec(message.url)
   if (!match) return Promise.resolve({ error: 'Use a spell, monster, or magic item detail link.' })
   const [, kind, id] = match
