@@ -42,6 +42,7 @@ const props = defineProps<{
   page: Page
   pages: PageSummary[]
   pageActionBusy?: boolean
+  movingPage?: boolean
   folders: { folder: Folder; path: string }[]
 }>()
 const emit = defineEmits<{
@@ -89,6 +90,13 @@ const dirty = computed(() =>
   (folderId.value || null) !== baseline.value.folder_id ||
   markdown.value !== baseline.value.markdown,
 )
+
+watch(() => props.page, (page) => {
+  const previous = baseline.value
+  if (page.revision !== previous.revision + 1 || page.folder_id === previous.folder_id) return
+  if ((folderId.value || null) === previous.folder_id) folderId.value = page.folder_id ?? ''
+  baseline.value = { ...previous, folder_id: page.folder_id, revision: page.revision }
+})
 
 const encounterMonsters = shallowRef<EncounterMonster[]>([])
 watch([ready, markdown], ([isReady]) => {
@@ -373,7 +381,7 @@ async function openMarkdown(event: Event) {
 }
 
 async function save() {
-  if (!editor || !ready.value || busy.value || opening.value || !title.value.trim()) return
+  if (!editor || !ready.value || busy.value || opening.value || props.movingPage || !title.value.trim()) return
 
   const draft = {
     title: title.value,
@@ -508,7 +516,7 @@ function downloadMarkdown() {
             </select>
           </label>
           <button type="submit" class="rounded-md bg-slate-900 dark:bg-slate-200 px-3 py-1.5 text-sm text-white dark:text-slate-950 disabled:opacity-60"
-            :disabled="!ready || !dirty || busy || opening || !title.trim()">{{ busy ? 'Saving…' : 'Save page' }}</button>
+            :disabled="!ready || !dirty || busy || opening || movingPage || !title.trim()">{{ busy ? 'Saving…' : 'Save page' }}</button>
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <button type="button" class="rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm disabled:opacity-60"

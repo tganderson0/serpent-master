@@ -54,7 +54,7 @@ func TestAuthPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := Router(pool.Ping, nil, accounts, workspace.New(generated.New(pool), accounts, logger), nil)
+	router := Router(pool.Ping, nil, accounts, workspace.New(pool, accounts, logger), nil)
 	username := "test_" + strings.ToLower(rand.Text()[:15])
 	defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", username)
 	password := "long integration password"
@@ -398,6 +398,81 @@ func TestAuthPostgres(t *testing.T) {
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM folders WHERE id = $1", childID).Scan(&remaining); err != nil || remaining != 0 {
 			t.Fatalf("subfolder still present after permanent delete: count %d, error %v", remaining, err)
 		}
+
+		// Reordering is persisted, scoped to the owner, and independent of page contents.
+		firstFolder := decode(call(router, "POST", "/folders", `{"name":"Alpha"}`, next, 201))["id"].(string)
+		secondFolder := decode(call(router, "POST", "/folders", `{"name":"Zulu"}`, next, 201))["id"].(string)
+		reorder := func(kind, item string, source, destination any, ids []string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			return call(router, "PUT", "/workspace/order", encode(map[string]any{
+				"kind": kind, "item_id": item, "source_id": source, "destination_id": destination, "item_ids": ids,
+			}), cookie, status)
+		}
+		assertOrder := func(key, first, second string) {
+			t.Helper()
+			index := decode(call(router, "GET", "/workspace", "", next, 200))
+			items := index[key].([]any)
+			if len(items) != 2 || items[0].(map[string]any)["id"] != first || items[1].(map[string]any)["id"] != second {
+				t.Fatalf("unexpected %s order: %v", key, items)
+			}
+		}
+		reorder("folder", secondFolder, nil, nil, []string{secondFolder, firstFolder}, next, 200)
+		assertOrder("folders", secondFolder, firstFolder)
+
+		firstPage := decode(call(router, "POST", "/pages", encode(map[string]any{"title": "Alpha", "folder_id": firstFolder}), next, 201))["id"].(string)
+		secondPage := decode(call(router, "POST", "/pages", encode(map[string]any{"title": "Zulu", "folder_id": firstFolder}), next, 201))["id"].(string)
+		call(router, "PUT", "/pages/"+secondPage, encode(map[string]any{
+			"title": "Zulu", "folder_id": firstFolder, "markdown": markdown, "revision": 1,
+		}), next, 200)
+		pageOrder := []string{secondPage, firstPage}
+		reorder("page", secondPage, firstFolder, firstFolder, pageOrder, nil, 401)
+		reorder("page", secondPage, firstFolder, firstFolder, pageOrder, otherCookie, 409)
+		reorder("page", secondPage, firstFolder, firstFolder, []string{secondPage, secondPage}, next, 409)
+		reorder("page", secondPage, firstFolder, firstFolder, pageOrder, next, 200)
+		assertOrder("pages", secondPage, firstPage)
+
+		foreignFolder := decode(call(router, "POST", "/folders", `{"name":"Foreign folder"}`, otherCookie, 201))["id"]
+		reorder("page", secondPage, firstFolder, foreignFolder, []string{secondPage}, next, 409)
+		reorder("page", secondPage, firstFolder, secondFolder, []string{secondPage}, next, 200)
+		reorder("page", secondPage, firstFolder, nil, []string{secondPage}, next, 409)
+		movedPage := decode(call(router, "GET", "/pages/"+secondPage, "", next, 200))
+		if movedPage["folder_id"] != secondFolder || movedPage["markdown"] != markdown || movedPage["revision"] != float64(3) {
+			t.Fatalf("unexpected moved page: %v", movedPage)
+		}
+		reorder("page", secondPage, secondFolder, nil, []string{secondPage}, next, 200)
+		if rootPage := decode(call(router, "GET", "/pages/"+secondPage, "", next, 200)); rootPage["folder_id"] != nil {
+			t.Fatalf("expected a top-level page: %v", rootPage)
+		}
+
+		// Moving a folder keeps its subtree and rejects cycles, stale sources, and foreign destinations.
+		nestedFolder := decode(call(router, "POST", "/folders", encode(map[string]any{
+			"name": "Nested", "parent_id": secondFolder,
+		}), next, 201))["id"].(string)
+		reorder("folder", secondFolder, nil, firstFolder, []string{secondFolder}, next, 200)
+		reorder("folder", firstFolder, nil, nestedFolder, []string{firstFolder}, next, 409)
+		reorder("folder", secondFolder, nil, foreignFolder, []string{secondFolder}, next, 409)
+		reorder("folder", secondFolder, firstFolder, foreignFolder, []string{secondFolder}, next, 409)
+		indexAfterMove := decode(call(router, "GET", "/workspace", "", next, 200))
+		parentOf := func(id string) any {
+			t.Helper()
+			for _, value := range indexAfterMove["folders"].([]any) {
+				folder := value.(map[string]any)
+				if folder["id"] == id {
+					return folder["parent_id"]
+				}
+			}
+			t.Fatalf("folder missing after move: %s", id)
+			return nil
+		}
+		if parentOf(secondFolder) != firstFolder || parentOf(nestedFolder) != secondFolder {
+			t.Fatalf("folder move did not preserve the subtree: %v", indexAfterMove["folders"])
+		}
+		reorder("folder", secondFolder, firstFolder, nil, []string{firstFolder, secondFolder}, next, 200)
+		indexAfterMove = decode(call(router, "GET", "/workspace", "", next, 200))
+		if parentOf(secondFolder) != nil || parentOf(nestedFolder) != secondFolder {
+			t.Fatalf("folder move to top level did not preserve the subtree: %v", indexAfterMove["folders"])
+		}
+
 	}
 
 	crossSite := httptest.NewRequest("POST", "https://app.example.com/api/v1/auth/logout", nil)

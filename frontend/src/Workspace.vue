@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Editor from './Editor.vue'
 import type { HeadingLink } from './headingLinks'
 import {
-  createFolder, createPage, deleteFolder, deletePage, loadPage, loadWorkspace,
+  createFolder, createPage, deleteFolder, deletePage, loadPage, loadWorkspace, reorderWorkspace,
   setFolderArchived, setPageArchived, WorkspaceError,
   type Folder, type Page, type PageSummary,
 } from './workspaceApi'
@@ -36,18 +36,13 @@ const workspaceError = ref('')
 const pageError = ref('')
 const createError = ref('')
 const creating = ref<'folder' | 'page' | null>(null)
-const navigatorSections = [
-  { kind: 'folder', heading: 'Folders', createLabel: 'New folder', fieldLabel: 'Folder name' },
-  { kind: 'page', heading: 'Pages', createLabel: 'New page', fieldLabel: 'Page title' },
-] as const
+const createMenuOpen = ref(false)
+const createButton = ref<HTMLButtonElement>()
+const expandedFolders = ref(new Set<string>())
 const name = ref('')
 const busy = ref(false)
 const pageId = computed(() => typeof route.params.pageId === 'string' ? route.params.pageId : '')
-const visiblePages = computed(() => pages.value
-  .filter((page) => page.folder_id === activeFolder.value)
-  .sort((a, b) => a.title.localeCompare(b.title)))
-
-const folderRows = computed(() => {
+const foldersByParent = computed(() => {
   const children = new Map<string | null, Folder[]>()
   for (const folder of folders.value) {
     if (folder.archived) continue
@@ -55,23 +50,211 @@ const folderRows = computed(() => {
     siblings.push(folder)
     children.set(folder.parent_id, siblings)
   }
-  const rows: { folder: Folder; depth: number; path: string }[] = []
-  function visit(parent: string | null, depth: number, prefix: string) {
-    const siblings = children.get(parent) ?? []
-    for (const folder of siblings.sort((a, b) => a.name.localeCompare(b.name))) {
+  return children
+})
+
+const folderRows = computed(() => {
+  const rows: { folder: Folder; path: string }[] = []
+  function visit(parent: string | null, prefix: string) {
+    const siblings = foldersByParent.value.get(parent) ?? []
+    for (const folder of siblings) {
       const path = prefix ? `${prefix} / ${folder.name}` : folder.name
-      rows.push({ folder, depth, path })
-      visit(folder.id, depth + 1, path)
+      rows.push({ folder, path })
+      visit(folder.id, path)
     }
   }
-  visit(null, 0, '')
+  visit(null, '')
   return rows
 })
+
+type NavigationRow = DraggedItem & { label: string; depth: number } & (
+  { kind: 'folder'; folder: Folder } | { kind: 'page' }
+)
+
+const navigationRows = computed(() => {
+  const pagesByFolder = new Map<string | null, PageSummary[]>()
+  for (const page of pages.value) {
+    const siblings = pagesByFolder.get(page.folder_id) ?? []
+    siblings.push(page)
+    pagesByFolder.set(page.folder_id, siblings)
+  }
+  const rows: NavigationRow[] = []
+  function visit(parent: string | null, depth: number) {
+    for (const folder of foldersByParent.value.get(parent) ?? []) {
+      rows.push({ kind: 'folder', folder, id: folder.id, parent, label: folder.name, depth })
+      if (expandedFolders.value.has(folder.id)) visit(folder.id, depth + 1)
+    }
+    for (const page of pagesByFolder.get(parent) ?? []) {
+      rows.push({ kind: 'page', id: page.id, parent, label: page.title, depth })
+    }
+  }
+  visit(null, 0)
+  return rows
+})
+
+const createDestination = computed(() => folders.value.find(folder => folder.id === activeFolder.value)?.name ?? 'Workspace')
+
+function revealFolder(id: string | null) {
+  while (id) {
+    expandedFolders.value.add(id)
+    id = folders.value.find(folder => folder.id === id)?.parent_id ?? null
+  }
+}
+
+function selectFolder(id: string | null) {
+  activeFolder.value = id
+  revealFolder(id)
+}
+
+function toggleFolder(id: string) {
+  activeFolder.value = id
+  if (expandedFolders.value.has(id)) expandedFolders.value.delete(id)
+  else expandedFolders.value.add(id)
+}
 
 function applyWorkspace(workspace: Awaited<ReturnType<typeof loadWorkspace>>) {
   folders.value = workspace.folders ?? []
   pages.value = workspace.pages ?? []
   archivedPages.value = workspace.archived_pages ?? []
+}
+
+type DraggedItem = {
+  kind: 'folder' | 'page'
+  id: string
+  parent: string | null
+}
+
+type DropTarget = {
+  kind: 'folder' | 'page'
+  id: string | null
+  parent: string | null
+}
+
+const dragged = ref<DraggedItem>()
+const dropIndicator = ref<{ id: string | null; position: 'before' | 'after' | 'inside' }>()
+const reordering = ref(false)
+const reorderError = ref('')
+
+function canReorder() {
+  return !busy.value && !pageActionBusy.value && !loadingPage.value && !reordering.value
+}
+
+function clearDrag() {
+  dragged.value = undefined
+  dropIndicator.value = undefined
+}
+
+function startDrag(event: DragEvent, item: DraggedItem, label: string) {
+  if (!canReorder() || !event.dataTransfer) {
+    event.preventDefault()
+    return
+  }
+  dragged.value = item
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', item.id)
+
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const preview = document.createElement('div')
+  preview.className = 'workspace-drag-preview pointer-events-none fixed z-50 content-center truncate rounded-md ' +
+    'border border-sky-500 bg-white px-2 text-sm font-medium text-slate-950 dark:bg-slate-800 dark:text-slate-100'
+  preview.textContent = label
+  preview.setAttribute('aria-hidden', 'true')
+  preview.style.left = `${bounds.left}px`
+  preview.style.top = `${bounds.top}px`
+  preview.style.width = `${bounds.width}px`
+  preview.style.height = `${bounds.height}px`
+  document.body.append(preview)
+  // Keep the preview in the viewport until the browser captures the drag image.
+  event.dataTransfer.setDragImage(preview, event.clientX - bounds.left, event.clientY - bounds.top)
+  requestAnimationFrame(() => preview.remove())
+}
+
+function getDropPosition(event: DragEvent, target: DropTarget) {
+  const item = dragged.value
+  if (!item || !canReorder() || item.id === target.id) return
+  if (!target.id) return item.parent !== null ? 'inside' : undefined
+
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const offset = (event.clientY - bounds.top) / bounds.height
+  const center = offset >= 0.25 && offset <= 0.75
+  const inside = target.kind === 'folder' && (item.kind === 'page' || center)
+  const destination = inside ? target.id : target.parent
+  if (item.kind === 'folder' && insideFolder(destination, item.id)) return
+  if (inside) return item.parent !== destination ? 'inside' : undefined
+  if (item.kind !== target.kind) return
+  return offset < 0.5 ? 'before' : 'after'
+}
+
+function dragOver(event: DragEvent, target: DropTarget) {
+  const position = getDropPosition(event, target)
+  if (!position) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropIndicator.value = { id: target.id, position }
+}
+
+function dragLeave(event: DragEvent, id: string | null) {
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return
+  if (dropIndicator.value?.id === id) dropIndicator.value = undefined
+}
+
+function dropClass(id: string | null) {
+  return dropIndicator.value?.id === id ? `drop-${dropIndicator.value.position}` : undefined
+}
+
+async function dropItem(event: DragEvent, target: DropTarget) {
+  const item = dragged.value
+  const position = getDropPosition(event, target)
+  clearDrag()
+  if (!item || !position) return
+  event.preventDefault()
+
+  const destination = position === 'inside' ? target.id : target.parent
+  const siblings = item.kind === 'folder'
+    ? folders.value.filter(folder => !folder.archived && folder.parent_id === destination)
+    : pages.value.filter(page => page.folder_id === destination)
+  const before = siblings.map(({ id }) => id)
+  const ids = before.filter(id => id !== item.id)
+  const index = position === 'inside' ? ids.length : ids.findIndex(id => id === target.id)
+  if (index < 0) return
+  ids.splice(index + Number(position === 'after'), 0, item.id)
+  if (ids.length === before.length && ids.every((id, index) => id === before[index])) return
+
+  reordering.value = true
+  reorderError.value = ''
+  try {
+    const { revision } = await reorderWorkspace({
+      kind: item.kind, item_id: item.id, source_id: item.parent, destination_id: destination, item_ids: ids,
+    })
+    const positions = new Map(ids.map((id, index) => [id, index]))
+    const byPosition = (a: { id: string }, b: { id: string }) =>
+      (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1)
+    if (item.kind === 'folder') {
+      folders.value = folders.value
+        .map(folder => folder.id === item.id ? { ...folder, parent_id: destination } : folder)
+        .sort(byPosition)
+    } else {
+      pages.value = pages.value
+        .map(page => page.id === item.id ? { ...page, folder_id: destination } : page)
+        .sort(byPosition)
+      const open = currentPage.value
+      if (open?.id === item.id && item.parent !== destination && open.revision + 1 === revision) {
+        currentPage.value = { ...open, folder_id: destination, revision }
+      }
+    }
+    revealFolder(destination)
+  } catch (cause) {
+    reorderError.value = cause instanceof Error ? cause.message : 'Could not reorder the workspace.'
+    if (cause instanceof WorkspaceError && cause.status === 409) {
+      try {
+        applyWorkspace(await loadWorkspace(workspaceRequest.signal))
+      } catch {
+        reorderError.value = 'Could not refresh the workspace. Reload and try again.'
+      }
+    }
+  } finally {
+    reordering.value = false
+  }
 }
 
 const workspaceRequest = new AbortController()
@@ -129,7 +312,7 @@ watch([pageId, loading, workspaceError], async ([id, pending, error], _, onClean
     currentPage.value = page
     upsertPage(page)
     archiveOpen.value = page.archived
-    if (!page.archived) activeFolder.value = page.folder_id
+    if (!page.archived) selectFolder(page.folder_id)
   } catch (cause) {
     if (!request.signal.aborted) {
       pageError.value = cause instanceof Error ? cause.message : 'Could not open the page.'
@@ -140,6 +323,7 @@ watch([pageId, loading, workspaceError], async ([id, pending, error], _, onClean
 }, { immediate: true })
 
 async function openCreate(kind: 'folder' | 'page') {
+  createMenuOpen.value = false
   if (creating.value !== kind) {
     creating.value = kind
     name.value = ''
@@ -150,7 +334,7 @@ async function openCreate(kind: 'folder' | 'page') {
 }
 
 async function create() {
-  if (!creating.value || busy.value || !name.value.trim()) return
+  if (!creating.value || busy.value || reordering.value || !name.value.trim()) return
 
   const parent = activeFolder.value ?? undefined
   busy.value = true
@@ -159,7 +343,7 @@ async function create() {
     if (creating.value === 'folder') {
       const folder = await createFolder({ name: name.value, parent_id: parent })
       folders.value.push(folder)
-      activeFolder.value = folder.id
+      selectFolder(folder.id)
     } else {
       const page = await createPage({ title: name.value, folder_id: parent })
       upsertPage(page)
@@ -188,7 +372,7 @@ function upsertPage({ id, title, folder_id, archived }: Page) {
 function updatePage(page: Page) {
   upsertPage(page)
   currentPage.value = page
-  activeFolder.value = page.folder_id
+  selectFolder(page.folder_id)
 }
 
 function openFolderActions(folder: Folder) {
@@ -206,7 +390,7 @@ function insideFolder(folderId: string | null, ancestorId: string) {
 
 async function changeFolder(action: 'archive' | 'restore' | 'delete') {
   const folder = actionFolder.value
-  if (!folder || busy.value || pageActionBusy.value) return
+  if (!folder || busy.value || reordering.value || pageActionBusy.value) return
   folderActions.value?.close()
   if (action === 'delete' && !window.confirm(
     `Permanently delete “${folder.name}” and all its subfolders and pages? This cannot be undone.`,
@@ -233,7 +417,7 @@ async function changeFolder(action: 'archive' | 'restore' | 'delete') {
     }
     if (resetSelection) activeFolder.value = folder.parent_id
     if (action === 'restore') {
-      activeFolder.value = folder.id
+      selectFolder(folder.id)
       archiveOpen.value = false
     }
     applyWorkspace(await loadWorkspace(workspaceRequest.signal))
@@ -246,7 +430,7 @@ async function changeFolder(action: 'archive' | 'restore' | 'delete') {
 
 async function changePage(action: 'archive' | 'restore' | 'delete') {
   const page = currentPage.value
-  if (!page || pageActionBusy.value || busy.value) return
+  if (!page || pageActionBusy.value || busy.value || reordering.value) return
   if (action === 'delete' && !window.confirm(`Permanently delete “${page.title}”? This cannot be undone.`)) return
 
   pageActionBusy.value = true
@@ -264,7 +448,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
       pageActionNotice.value = action === 'archive' ? 'Page moved to Archive.' : 'Page restored.'
       if (action === 'restore' && pageId.value === page.id) {
         currentPage.value = changed
-        activeFolder.value = changed.folder_id
+        selectFolder(changed.folder_id)
         archiveOpen.value = false
       }
     }
@@ -352,64 +536,97 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
               </nav>
             </template>
             <template v-else>
-              <section v-for="section in navigatorSections" :key="section.kind"
-                :aria-labelledby="`workspace-${section.kind}-heading`">
-                <div class="flex items-center gap-1">
-                  <h2 :id="`workspace-${section.kind}-heading`" class="text-sm font-semibold">{{ section.heading }}</h2>
-                  <button type="button" :aria-label="section.createLabel" :title="section.createLabel"
-                    :aria-expanded="creating === section.kind"
-                    class="inline-flex size-7 items-center justify-center rounded-md text-slate-600 enabled:hover:bg-slate-200 disabled:opacity-60 dark:text-slate-300 dark:enabled:hover:bg-slate-700"
-                    :disabled="busy" @click="openCreate(section.kind)">
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                      stroke-linecap="round" class="size-4">
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
-                  </button>
+              <p v-if="reorderError" class="text-sm text-red-800 dark:text-red-300" role="alert">{{ reorderError }}</p>
+              <div class="flex items-center gap-1 border-b border-slate-200 pb-3 dark:border-slate-800">
+                <button type="button"
+                  class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium
+                    text-slate-600 hover:bg-slate-200 aria-pressed:bg-slate-200 aria-pressed:text-slate-950
+                    dark:text-slate-300 dark:hover:bg-slate-700 dark:aria-pressed:bg-slate-700 dark:aria-pressed:text-slate-100"
+                  :class="dropClass(null)" :aria-pressed="activeFolder === null"
+                  aria-label="Workspace top level" title="Workspace top level"
+                  @click="selectFolder(null); createMenuOpen = false"
+                  @dragover="dragOver($event, { kind: 'folder', id: null, parent: null })"
+                  @dragleave="dragLeave($event, null)"
+                  @drop="dropItem($event, { kind: 'folder', id: null, parent: null })">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                    stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
+                    <path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6" />
+                  </svg>
+                  <span class="truncate">{{ dragged && dragged.parent !== null ? 'Drop at top level' : 'Workspace' }}</span>
+                </button>
+                <button ref="createButton" type="button" aria-label="Create new item" title="Create new item"
+                  :aria-expanded="createMenuOpen" aria-controls="workspace-create-options"
+                  class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-slate-200 dark:hover:bg-slate-700"
+                  :disabled="busy || reordering" @click="createMenuOpen = !createMenuOpen"
+                  @keydown.esc.stop="createMenuOpen = false">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" class="size-4"><path d="M12 5v14M5 12h14" /></svg>
+                </button>
+              </div>
+              <div v-show="createMenuOpen" id="workspace-create-options"
+                @keydown.esc.stop="createMenuOpen = false; createButton?.focus()"
+                class="-mt-3 rounded-lg border border-slate-200 bg-white p-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+                <button type="button" class="workspace-item" @click="openCreate('page')">Create new page</button>
+                <button type="button" class="workspace-item" @click="openCreate('folder')">Create new folder</button>
+              </div>
+              <form v-if="creating" class="-mt-2 space-y-2 text-sm" @submit.prevent="create">
+                <p class="truncate text-slate-600 dark:text-slate-400">Create in {{ createDestination }}</p>
+                <label :for="`workspace-${creating}-name`" class="block font-medium">{{ creating === 'page' ? 'Page title' : 'Folder name' }}</label>
+                <input :id="`workspace-${creating}-name`" v-model="name" required maxlength="120" :disabled="busy"
+                  class="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 dark:border-slate-600 dark:bg-slate-950">
+                <p v-if="createError" class="text-red-800 dark:text-red-300" role="alert">{{ createError }}</p>
+                <div class="flex gap-2">
+                  <button type="submit" class="workspace-button bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-950"
+                    :disabled="busy || reordering || !name.trim()">Create</button>
+                  <button type="button" class="px-2" :disabled="busy" @click="creating = null; createButton?.focus()">Cancel</button>
                 </div>
-                <form v-if="creating === section.kind" class="mt-2 space-y-2 text-sm" @submit.prevent="create">
-                  <label :for="`workspace-${section.kind}-name`" class="block font-medium">{{ section.fieldLabel }}</label>
-                  <input :id="`workspace-${section.kind}-name`" v-model="name" required maxlength="120" :disabled="busy"
-                    class="w-full rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 px-2 py-1.5">
-                  <p v-if="createError" class="text-red-800 dark:text-red-300" role="alert">{{ createError }}</p>
-                  <div class="flex gap-2">
-                    <button type="submit" class="workspace-button bg-slate-900 dark:bg-slate-200 text-white dark:text-slate-950"
-                      :disabled="busy || !name.trim()">Create</button>
-                    <button type="button" class="px-2" :disabled="busy" @click="creating = null">Cancel</button>
-                  </div>
-                </form>
-                <template v-if="section.kind === 'folder'">
-                  <ul v-if="folderRows.length" class="mt-2 max-h-64 overflow-auto text-sm">
-                    <li v-for="{ folder, depth, path } in folderRows" :key="folder.id"
-                      class="flex items-stretch rounded-md hover:bg-slate-200 dark:hover:bg-slate-700"
-                      :class="{ 'bg-slate-200 font-medium text-slate-950 dark:bg-slate-700 dark:text-slate-100': activeFolder === folder.id }">
-                      <button type="button" class="min-w-0 flex-1 truncate rounded-md py-1.5 pr-1 text-left"
-                        :aria-pressed="activeFolder === folder.id"
-                        :style="{ paddingInlineStart: `${0.5 + Math.min(depth, 5) * 0.6}rem` }"
-                        :title="path" :disabled="busy"
-                        @click="activeFolder = activeFolder === folder.id ? null : folder.id">{{ folder.name }}</button>
-                      <button type="button" aria-haspopup="dialog" :aria-label="`Actions for ${path}`" title="Folder actions"
-                        class="inline-flex shrink-0 items-center justify-center rounded-md px-2 hover:bg-slate-300 dark:hover:bg-slate-600"
-                        :disabled="busy || pageActionBusy" @click="openFolderActions(folder)">
+              </form>
+              <nav aria-label="Folders and pages" class="-mt-3 max-h-[min(52vh,32rem)] overflow-y-auto lg:max-h-none lg:overflow-visible">
+                <p v-if="!navigationRows.length" class="px-2 py-1.5 text-sm text-slate-600 dark:text-slate-400">No folders or pages yet.</p>
+                <ul v-else class="space-y-0.5 text-sm">
+                  <li v-for="row in navigationRows" :key="`${row.kind}:${row.id}`"
+                    class="flex min-w-0 items-stretch rounded-md"
+                    :class="[dropClass(row.id), {
+                      'opacity-40': dragged?.id === row.id,
+                      'bg-slate-200 font-medium dark:bg-slate-700': row.kind === 'folder' && activeFolder === row.id,
+                    }]"
+                    :style="{ paddingInlineStart: `${Math.min(row.depth, 5) * 0.65}rem` }"
+                    :draggable="canReorder()"
+                    @dragstart="startDrag($event, row, row.label)" @dragend="clearDrag"
+                    @dragover="dragOver($event, row)" @dragleave="dragLeave($event, row.id)" @drop="dropItem($event, row)">
+                    <template v-if="row.kind === 'folder'">
+                      <button type="button" class="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1.5 text-left
+                        hover:bg-slate-200 dark:hover:bg-slate-700"
+                        :aria-expanded="expandedFolders.has(row.id)" :title="row.label" :disabled="busy"
+                        @click="toggleFolder(row.id); createMenuOpen = false">
+                        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                          stroke-linecap="round" stroke-linejoin="round" class="size-3 shrink-0 text-slate-500 dark:text-slate-400"
+                          :class="{ 'rotate-90': expandedFolders.has(row.id) }"><path d="m6 4 4 4-4 4" /></svg>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                          stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
+                          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                        </svg>
+                        <span class="truncate">{{ row.label }}</span>
+                      </button>
+                      <button type="button" aria-haspopup="dialog" :aria-label="`Actions for ${row.label}`" title="Folder actions"
+                        class="grid w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-600"
+                        :disabled="busy || pageActionBusy || reordering" @click="openFolderActions(row.folder)">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-4">
-                          <circle cx="5" cy="12" r="1.75" />
-                          <circle cx="12" cy="12" r="1.75" />
-                          <circle cx="19" cy="12" r="1.75" />
+                          <circle cx="5" cy="12" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="19" cy="12" r="1.75" />
                         </svg>
                       </button>
-                    </li>
-                  </ul>
-                </template>
-                <template v-else>
-                  <p v-if="visiblePages.length === 0" class="mt-2 text-sm text-slate-600 dark:text-slate-400">No pages here yet.</p>
-                  <ul v-else class="mt-2 max-h-64 overflow-auto text-sm">
-                    <li v-for="page in visiblePages" :key="page.id">
-                      <RouterLink :to="{ name: 'workspace', params: { pageId: page.id } }" class="workspace-item">
-                        {{ page.title }}
-                      </RouterLink>
-                    </li>
-                  </ul>
-                </template>
-              </section>
+                    </template>
+                    <RouterLink v-else :to="{ name: 'workspace', params: { pageId: row.id } }"
+                      class="workspace-tree-page" :title="row.label" :draggable="false">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                        stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
+                        <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" />
+                      </svg>
+                      <span class="truncate">{{ row.label }}</span>
+                    </RouterLink>
+                  </li>
+                </ul>
+              </nav>
             </template>
             <div class="border-t border-slate-200 pt-3 dark:border-slate-800">
               <button type="button" class="workspace-item text-sm"
@@ -446,7 +663,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
         <p v-if="loadingPage" class="p-4 text-slate-600 dark:text-slate-400" role="status">Opening page…</p>
         <p v-else-if="pageError" class="p-4 text-red-800 dark:text-red-300" role="alert">{{ pageError }}</p>
         <Editor v-else-if="currentPage" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
-          :folders="folderRows" :pages="pages" :page-action-busy="pageActionBusy || busy"
+          :folders="folderRows" :pages="pages" :page-action-busy="pageActionBusy || busy || reordering" :moving-page="reordering"
           @headings="headings = $event" @active-heading="activeHeading = $event"
           @saved="updatePage" @page-action="changePage" />
         <p v-else class="p-4 text-slate-600 dark:text-slate-400">Create a page or select one to start writing.</p>
@@ -578,8 +795,35 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
   @apply block w-full truncate rounded-md px-2 py-1.5 text-left hover:bg-slate-200 dark:hover:bg-slate-700;
 }
 
+[draggable="true"] {
+  cursor: grab;
+}
+
+.drop-before,
+.drop-after,
+.drop-inside {
+  border-radius: 0.375rem;
+}
+
+.drop-before {
+  box-shadow: inset 0 2px var(--color-sky-500);
+}
+
+.drop-after {
+  box-shadow: inset 0 -2px var(--color-sky-500);
+}
+
+.drop-inside {
+  box-shadow: inset 0 0 0 2px var(--color-sky-500);
+}
+
+.workspace-tree-page {
+  @apply flex w-full min-w-0 items-center gap-1 rounded-md py-1.5 pl-5 pr-2 hover:bg-slate-200 dark:hover:bg-slate-700;
+}
+
 .workspace-item[aria-pressed="true"],
-.workspace-item[aria-current="page"] {
+.workspace-item[aria-current="page"],
+.workspace-tree-page[aria-current="page"] {
   @apply bg-slate-200 dark:bg-slate-700 font-medium text-slate-950 dark:text-slate-100;
 }
 

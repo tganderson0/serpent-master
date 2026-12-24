@@ -32,6 +32,10 @@ export function loadWorkspace(signal?: AbortSignal) {
   return request<Schemas['WorkspaceResponseBody']>('/api/v1/workspace', 'GET', undefined, signal)
 }
 
+export function reorderWorkspace(body: Schemas['ReorderInputBody']) {
+  return request<Schemas['ReorderResponseBody']>('/api/v1/workspace/order', 'PUT', body)
+}
+
 export function createFolder(body: Schemas['CreateFolderInputBody']) {
   return request<Folder>('/api/v1/folders', 'POST', body)
 }

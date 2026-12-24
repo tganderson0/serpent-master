@@ -47,7 +47,7 @@ const createPage = `-- name: CreatePage :one
 INSERT INTO pages (owner_id, folder_id, title)
 SELECT $1::uuid, $2::uuid, $3::text
 WHERE NOT workspace_folder_archived($1, $2)
-RETURNING id, owner_id, folder_id, title, markdown, revision, archived
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived, sort_order
 `
 
 type CreatePageParams struct {
@@ -67,6 +67,7 @@ func (q *Queries) CreatePage(ctx context.Context, arg CreatePageParams) (Page, e
 		&i.Markdown,
 		&i.Revision,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }
@@ -108,7 +109,7 @@ func (q *Queries) DeletePage(ctx context.Context, arg DeletePageParams) (int64, 
 }
 
 const getPage = `-- name: GetPage :one
-SELECT id, owner_id, folder_id, title, markdown, revision, archived FROM pages WHERE owner_id = $1 AND id = $2 AND NOT workspace_folder_archived(owner_id, folder_id)
+SELECT id, owner_id, folder_id, title, markdown, revision, archived, sort_order FROM pages WHERE owner_id = $1 AND id = $2 AND NOT workspace_folder_archived(owner_id, folder_id)
 `
 
 type GetPageParams struct {
@@ -127,12 +128,13 @@ func (q *Queries) GetPage(ctx context.Context, arg GetPageParams) (Page, error) 
 		&i.Markdown,
 		&i.Revision,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }
 
 const listFolders = `-- name: ListFolders :many
-SELECT id, parent_id, name, archived FROM folders WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, parent_id) ORDER BY lower(name), id
+SELECT id, parent_id, name, archived FROM folders WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, parent_id) ORDER BY sort_order NULLS LAST, lower(name), id
 `
 
 type ListFoldersRow struct {
@@ -168,7 +170,7 @@ func (q *Queries) ListFolders(ctx context.Context, ownerID pgtype.UUID) ([]ListF
 }
 
 const listPages = `-- name: ListPages :many
-SELECT id, folder_id, title, archived FROM pages WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, folder_id) ORDER BY lower(title), id
+SELECT id, folder_id, title, archived FROM pages WHERE owner_id = $1 AND NOT workspace_folder_archived(owner_id, folder_id) ORDER BY sort_order NULLS LAST, lower(title), id
 `
 
 type ListPagesRow struct {
@@ -201,6 +203,119 @@ func (q *Queries) ListPages(ctx context.Context, ownerID pgtype.UUID) ([]ListPag
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorkspaceOrder = `-- name: LockWorkspaceOrder :one
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockWorkspaceOrder(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceOrder, id)
+	err := row.Scan(&id)
+	return id, err
+}
+
+const reorderFolders = `-- name: ReorderFolders :one
+WITH RECURSIVE ancestors AS (
+    SELECT f.id, f.parent_id, f.archived FROM folders f
+    WHERE f.owner_id = $1 AND f.id = $2::uuid
+    UNION
+    SELECT f.id, f.parent_id, f.archived FROM folders f
+    JOIN ancestors a ON f.id = a.parent_id
+    WHERE f.owner_id = $1
+), candidates AS MATERIALIZED (
+    SELECT f.id FROM folders f
+    WHERE f.owner_id = $1 AND NOT f.archived
+      AND NOT workspace_folder_archived(f.owner_id, f.parent_id)
+      AND (f.parent_id IS NOT DISTINCT FROM $2::uuid OR f.id = $3)
+      AND (f.id <> $3 OR f.parent_id IS NOT DISTINCT FROM $4::uuid)
+    ORDER BY f.id FOR UPDATE
+), requested AS (
+    SELECT id, position FROM unnest($5::uuid[]) WITH ORDINALITY AS items(id, position)
+), updated AS (
+    UPDATE folders SET parent_id = $2::uuid, sort_order = requested.position
+    FROM requested JOIN candidates USING (id)
+    WHERE folders.owner_id = $1 AND folders.id = candidates.id
+      AND $3 IN (SELECT candidates.id FROM candidates)
+      AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM ancestors))
+      AND NOT EXISTS (SELECT 1 FROM ancestors a WHERE a.archived OR a.id = $3)
+      AND (SELECT count(*) FROM candidates) = (SELECT count(*) FROM requested)
+      AND (SELECT count(*) FROM candidates) = (SELECT count(DISTINCT id) FROM requested JOIN candidates USING (id))
+    RETURNING folders.id
+)
+SELECT count(*) FROM updated
+`
+
+type ReorderFoldersParams struct {
+	OwnerID       pgtype.UUID
+	DestinationID pgtype.UUID
+	ItemID        pgtype.UUID
+	SourceID      pgtype.UUID
+	ItemIds       []pgtype.UUID
+}
+
+func (q *Queries) ReorderFolders(ctx context.Context, arg ReorderFoldersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, reorderFolders,
+		arg.OwnerID,
+		arg.DestinationID,
+		arg.ItemID,
+		arg.SourceID,
+		arg.ItemIds,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const reorderPages = `-- name: ReorderPages :one
+WITH candidates AS MATERIALIZED (
+    SELECT p.id FROM pages p
+    WHERE p.owner_id = $1 AND NOT p.archived
+      AND NOT workspace_folder_archived(p.owner_id, p.folder_id)
+      AND (p.folder_id IS NOT DISTINCT FROM $2::uuid OR p.id = $3)
+      AND (p.id <> $3 OR p.folder_id IS NOT DISTINCT FROM $4::uuid)
+    ORDER BY p.id FOR UPDATE
+), requested AS (
+    SELECT id, position FROM unnest($5::uuid[]) WITH ORDINALITY AS items(id, position)
+), updated AS (
+    UPDATE pages
+    SET sort_order = requested.position,
+        folder_id = $2::uuid,
+        revision = revision + CASE WHEN folder_id IS DISTINCT FROM $2::uuid THEN 1 ELSE 0 END
+    FROM requested JOIN candidates USING (id)
+    WHERE pages.owner_id = $1 AND pages.id = candidates.id
+      AND $3 IN (SELECT candidates.id FROM candidates)
+      AND (SELECT count(*) FROM candidates) = (SELECT count(*) FROM requested)
+      AND (SELECT count(*) FROM candidates) = (SELECT count(DISTINCT id) FROM requested JOIN candidates USING (id))
+      AND ($2::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM folders f
+          WHERE f.owner_id = $1 AND f.id = $2::uuid
+            AND NOT workspace_folder_archived(f.owner_id, f.id)
+      ))
+    RETURNING CASE WHEN pages.id = $3 THEN pages.revision ELSE 0 END AS moved_revision
+)
+SELECT coalesce(max(moved_revision), 0)::int FROM updated
+`
+
+type ReorderPagesParams struct {
+	OwnerID       pgtype.UUID
+	DestinationID pgtype.UUID
+	ItemID        pgtype.UUID
+	SourceID      pgtype.UUID
+	ItemIds       []pgtype.UUID
+}
+
+func (q *Queries) ReorderPages(ctx context.Context, arg ReorderPagesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, reorderPages,
+		arg.OwnerID,
+		arg.DestinationID,
+		arg.ItemID,
+		arg.SourceID,
+		arg.ItemIds,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const setFolderArchived = `-- name: SetFolderArchived :one
@@ -240,7 +355,7 @@ UPDATE pages
 SET archived = $1, revision = revision + 1
 WHERE owner_id = $2 AND id = $3 AND revision = $4
   AND NOT workspace_folder_archived(owner_id, folder_id)
-RETURNING id, owner_id, folder_id, title, markdown, revision, archived
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived, sort_order
 `
 
 type SetPageArchivedParams struct {
@@ -266,6 +381,7 @@ func (q *Queries) SetPageArchived(ctx context.Context, arg SetPageArchivedParams
 		&i.Markdown,
 		&i.Revision,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }
@@ -273,11 +389,12 @@ func (q *Queries) SetPageArchived(ctx context.Context, arg SetPageArchivedParams
 const updatePage = `-- name: UpdatePage :one
 UPDATE pages
 SET title = $1, folder_id = $2, markdown = $3,
-    revision = revision + 1
+    revision = revision + 1,
+    sort_order = CASE WHEN pages.folder_id IS NOT DISTINCT FROM $2::uuid THEN sort_order END
 WHERE owner_id = $4 AND id = $5 AND revision = $6 AND NOT archived
   AND NOT workspace_folder_archived(owner_id, pages.folder_id)
   AND NOT workspace_folder_archived(owner_id, $2)
-RETURNING id, owner_id, folder_id, title, markdown, revision, archived
+RETURNING id, owner_id, folder_id, title, markdown, revision, archived, sort_order
 `
 
 type UpdatePageParams struct {
@@ -307,6 +424,7 @@ func (q *Queries) UpdatePage(ctx context.Context, arg UpdatePageParams) (Page, e
 		&i.Markdown,
 		&i.Revision,
 		&i.Archived,
+		&i.SortOrder,
 	)
 	return i, err
 }

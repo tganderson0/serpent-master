@@ -9,11 +9,12 @@ import (
 )
 
 type Folder struct {
-	ID       pgtype.UUID
-	OwnerID  pgtype.UUID
-	ParentID pgtype.UUID
-	Name     string
-	Archived bool
+	ID        pgtype.UUID
+	OwnerID   pgtype.UUID
+	ParentID  pgtype.UUID
+	Name      string
+	Archived  bool
+	SortOrder pgtype.Int8
 }
 
 type JellyfinConnection struct {
@@ -24,13 +25,14 @@ type JellyfinConnection struct {
 }
 
 type Page struct {
-	ID       pgtype.UUID
-	OwnerID  pgtype.UUID
-	FolderID pgtype.UUID
-	Title    string
-	Markdown string
-	Revision int32
-	Archived bool
+	ID        pgtype.UUID
+	OwnerID   pgtype.UUID
+	FolderID  pgtype.UUID
+	Title     string
+	Markdown  string
+	Revision  int32
+	Archived  bool
+	SortOrder pgtype.Int8
 }
 
 type Session struct {

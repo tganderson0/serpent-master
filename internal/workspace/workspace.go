@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"serpentmaster/internal/auth"
 	"serpentmaster/internal/database/generated"
@@ -19,13 +20,14 @@ import (
 const maxMarkdownBytes = 16 << 20
 
 type Service struct {
+	pool     *pgxpool.Pool
 	queries  *generated.Queries
 	accounts *auth.Service
 	logger   *slog.Logger
 }
 
-func New(queries *generated.Queries, accounts *auth.Service, logger *slog.Logger) *Service {
-	return &Service{queries: queries, accounts: accounts, logger: logger}
+func New(pool *pgxpool.Pool, accounts *auth.Service, logger *slog.Logger) *Service {
+	return &Service{pool: pool, queries: generated.New(pool), accounts: accounts, logger: logger}
 }
 
 type folder struct {
@@ -55,6 +57,22 @@ type workspaceResponse struct {
 		Folders       []folder      `json:"folders"`
 		Pages         []pageSummary `json:"pages"`
 		ArchivedPages []pageSummary `json:"archived_pages"`
+	}
+}
+
+type reorderInput struct {
+	Body struct {
+		Kind          string   `json:"kind" enum:"folder,page"`
+		ItemID        string   `json:"item_id" format:"uuid"`
+		SourceID      *string  `json:"source_id" format:"uuid"`
+		DestinationID *string  `json:"destination_id" format:"uuid"`
+		ItemIDs       []string `json:"item_ids" minItems:"1"`
+	}
+}
+
+type reorderResponse struct {
+	Body struct {
+		Revision int32 `json:"revision"`
 	}
 }
 
@@ -121,6 +139,10 @@ func Register(api huma.API, service *Service) {
 		OperationID: "list-workspace", Method: http.MethodGet, Path: "/api/v1/workspace",
 		Errors: []int{401},
 	}, service.list)
+	huma.Register(api, huma.Operation{
+		OperationID: "reorder-workspace", Method: http.MethodPut, Path: "/api/v1/workspace/order",
+		Errors: []int{401, 409},
+	}, service.reorder)
 	huma.Register(api, huma.Operation{
 		OperationID: "create-folder", Method: http.MethodPost, Path: "/api/v1/folders",
 		DefaultStatus: http.StatusCreated, MaxBodyBytes: 4096, Errors: []int{401, 404},
@@ -189,6 +211,74 @@ func (s *Service) list(ctx context.Context, _ *struct{}) (*workspaceResponse, er
 		} else {
 			out.Body.Pages = append(out.Body.Pages, summary)
 		}
+	}
+	return out, nil
+}
+
+func (s *Service) reorder(ctx context.Context, input *reorderInput) (*reorderResponse, error) {
+	owner, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	source, err := parseID(input.Body.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	destination, err := parseID(input.Body.DestinationID)
+	if err != nil {
+		return nil, err
+	}
+	item, err := parseID(&input.Body.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]pgtype.UUID, 0, len(input.Body.ItemIDs))
+	containsItem := false
+	for _, value := range input.Body.ItemIDs {
+		id, err := parseID(&value)
+		if err != nil {
+			return nil, err
+		}
+		containsItem = containsItem || id == item
+		ids = append(ids, id)
+	}
+	if !containsItem {
+		return nil, huma.Error422UnprocessableEntity("Invalid workspace order.")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, s.databaseError(ctx, "begin workspace reorder", err)
+	}
+	defer tx.Rollback(ctx)
+	queries := s.queries.WithTx(tx)
+	// Serialize drag operations even when two pages are moved into an empty folder.
+	if _, err := queries.LockWorkspaceOrder(ctx, owner); err != nil {
+		return nil, s.databaseError(ctx, "lock workspace order", err)
+	}
+
+	out := &reorderResponse{}
+	var changed bool
+	if input.Body.Kind == "folder" {
+		var count int64
+		count, err = queries.ReorderFolders(ctx, generated.ReorderFoldersParams{
+			OwnerID: owner, ItemID: item, SourceID: source, DestinationID: destination, ItemIds: ids,
+		})
+		changed = count > 0
+	} else {
+		out.Body.Revision, err = queries.ReorderPages(ctx, generated.ReorderPagesParams{
+			OwnerID: owner, ItemID: item, SourceID: source, DestinationID: destination, ItemIds: ids,
+		})
+		changed = out.Body.Revision > 0
+	}
+	if err != nil {
+		return nil, s.databaseError(ctx, "reorder workspace", err)
+	}
+	if !changed {
+		return nil, huma.Error409Conflict("The item could not be moved to that location. The workspace will be refreshed.")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, s.databaseError(ctx, "commit workspace order", err)
 	}
 	return out, nil
 }

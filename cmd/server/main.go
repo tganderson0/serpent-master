@@ -106,7 +106,7 @@ func run() error {
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.Router(pool.Ping, frontendFS(), accounts, workspace.New(queries, accounts, logger), music),
+		Handler:           server.Router(pool.Ping, frontendFS(), accounts, workspace.New(pool, accounts, logger), music),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
