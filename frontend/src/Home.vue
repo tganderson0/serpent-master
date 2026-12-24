@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ThemeToggle from './ThemeToggle.vue'
 import { nextTick, onMounted, ref } from 'vue'
 import { useAuth } from './stores/auth'
 
@@ -77,11 +78,14 @@ onMounted(initialize)
 
 <template>
   <main class="mx-auto max-w-md px-6 py-16 sm:py-24">
-    <h1 class="text-4xl font-semibold tracking-tight">Serpentmaster</h1>
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-4xl font-semibold tracking-tight">Serpentmaster</h1>
+      <ThemeToggle />
+    </header>
 
-    <p v-if="loading" class="mt-6 text-slate-700" role="status">Checking your session…</p>
-    <p v-if="error" class="mt-4 text-red-800" role="alert">{{ error }}</p>
-    <p v-if="notice" class="mt-4 text-slate-700" role="status">{{ notice }}</p>
+    <p v-if="loading" class="mt-6 text-slate-700 dark:text-slate-300" role="status">Checking your session…</p>
+    <p v-if="error" class="mt-4 text-red-800 dark:text-red-300" role="alert">{{ error }}</p>
+    <p v-if="notice" class="mt-4 text-slate-700 dark:text-slate-300" role="status">{{ notice }}</p>
 
     <button v-if="!loading && !ready" class="mt-4 underline" type="button" @click="initialize">
       Try again
@@ -90,7 +94,7 @@ onMounted(initialize)
     <section v-if="ready && auth.user" class="mt-6" aria-labelledby="account-heading">
       <h2 id="account-heading" class="text-xl font-medium">Signed in as {{ auth.user.username }}</h2>
       <RouterLink to="/editor" class="mt-4 mr-4 inline-block font-medium underline">Open workspace</RouterLink>
-      <button class="mt-4 rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-60" type="button" :disabled="busy" @click="logout">
+      <button class="mt-4 rounded bg-slate-900 dark:bg-slate-200 px-4 py-2 text-white dark:text-slate-950 disabled:opacity-60" type="button" :disabled="busy" @click="logout">
         {{ busy ? 'Signing out…' : 'Sign out' }}
       </button>
     </section>
@@ -106,7 +110,7 @@ onMounted(initialize)
             :pattern="registering ? '[A-Za-z0-9_]{3,32}' : undefined"
             :aria-describedby="registering ? 'username-help' : undefined" :disabled="busy"
           >
-          <p v-if="registering" id="username-help" class="mt-1 text-sm text-slate-700">3–32 letters, digits, or underscores.</p>
+          <p v-if="registering" id="username-help" class="mt-1 text-sm text-slate-700 dark:text-slate-300">3–32 letters, digits, or underscores.</p>
         </div>
         <div>
           <label for="password" class="block font-medium">Password</label>
@@ -116,9 +120,9 @@ onMounted(initialize)
             required :minlength="registering ? 15 : 1" :aria-describedby="registering ? 'password-help' : undefined"
             :disabled="busy"
           >
-          <p v-if="registering" id="password-help" class="mt-1 text-sm text-slate-700">Use at least 15 characters.</p>
+          <p v-if="registering" id="password-help" class="mt-1 text-sm text-slate-700 dark:text-slate-300">Use at least 15 characters.</p>
         </div>
-        <button class="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-60" type="submit" :disabled="busy">
+        <button class="rounded bg-slate-900 dark:bg-slate-200 px-4 py-2 text-white dark:text-slate-950 disabled:opacity-60" type="submit" :disabled="busy">
           {{ busy ? 'Submitting…' : registering ? 'Create account' : 'Sign in' }}
         </button>
       </form>
