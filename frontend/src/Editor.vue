@@ -5,10 +5,14 @@ import { Crepe } from '@milkdown/crepe'
 import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import {
+  bulletListSchema,
   clearTextInCurrentBlockCommand,
   linkSchema,
+  listItemSchema,
+  orderedListSchema,
   wrapInBlockTypeCommand,
 } from '@milkdown/kit/preset/commonmark'
+import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
 import { callout, markdownDirectives } from './callout'
 import { dndbeyondBlock, dndbeyondBlockView } from './beyondBlock'
@@ -37,6 +41,18 @@ const normalizeImageCaptions = $remark('normalizeImageCaptions', () => () => {
   }
   return visit
 })
+
+// Milkdown 7.19's list parsers emit string spread values alongside boolean defaults.
+const allowListSpreadStrings: Parameters<typeof listItemSchema.extendSchema>[0] = previous => ctx => {
+  const schema = previous(ctx)
+  return {
+    ...schema,
+    attrs: {
+      ...schema.attrs,
+      spread: { ...schema.attrs?.spread, validate: 'boolean|string' },
+    },
+  }
+}
 
 const props = defineProps<{
   page: Page
@@ -71,7 +87,6 @@ const folderId = ref(props.page.folder_id ?? '')
 const markdown = ref(props.page.markdown)
 const busy = ref(false)
 const opening = ref(false)
-const notice = ref('')
 const root = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
 const pageActionsButton = ref<HTMLButtonElement>()
@@ -88,7 +103,11 @@ let activeHeading: string | null = null
 const dirty = computed(() =>
   title.value !== baseline.value.title ||
   (folderId.value || null) !== baseline.value.folder_id ||
-  markdown.value !== baseline.value.markdown,
+  markdown.value.trimEnd() !== baseline.value.markdown.trimEnd(),
+)
+const canToggleViewTasks = computed(() =>
+  ready.value && !editing.value && !props.page.archived && !props.pageActionBusy &&
+  !props.movingPage && !busy.value && !opening.value && !dirty.value,
 )
 
 watch(() => props.page, (page) => {
@@ -122,7 +141,7 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 function hasUnsavedChanges() {
-  return busy.value || dirty.value || (ready.value && editor?.getMarkdown() !== baseline.value.markdown)
+  return busy.value || dirty.value || (ready.value && editor?.getMarkdown().trimEnd() !== baseline.value.markdown.trimEnd())
 }
 
 function confirmNavigation() {
@@ -306,7 +325,10 @@ onMounted(async () => {
     },
   })
   editor.setReadonly(true)
-  editor.editor.use(normalizeImageCaptions).use(markdownDirectives).use(callout)
+  editor.editor.use(bulletListSchema.extendSchema(allowListSpreadStrings))
+    .use(orderedListSchema.extendSchema(allowListSpreadStrings))
+    .use(extendListItemSchemaForTask.extendSchema(allowListSpreadStrings))
+    .use(normalizeImageCaptions).use(markdownDirectives).use(callout)
     .use(jellyfinBlock).use(jellyfinBlockView(editing))
     .use(dndbeyondBlock).use(dndbeyondBlockView(editing))
     .use(encounterBlock).use(encounterBlockView(editing, encounterMonsters))
@@ -366,7 +388,6 @@ async function openMarkdown(event: Event) {
   if (!file || !editor || !ready.value || opening.value || busy.value) return
 
   error.value = ''
-  notice.value = ''
   opening.value = true
   try {
     if (file.size > 16 << 20) throw new Error('Markdown files must be 16 MiB or smaller.')
@@ -380,6 +401,31 @@ async function openMarkdown(event: Event) {
   }
 }
 
+async function toggleViewTask(event: MouseEvent) {
+  if (!editor || !canToggleViewTasks.value || hasUnsavedChanges() ||
+    event.button !== 0 || !(event.target instanceof Element)) return
+
+  const label = event.target.closest('.label-wrapper')
+  if (!label?.querySelector('.checked, .unchecked')) return
+  const block = label.closest('.milkdown-list-item-block')
+  const content = block?.querySelector(':scope > .list-item > .children > [data-content-dom]')
+  if (!content) return
+
+  await editor.editor.action(async (ctx) => {
+    const view = ctx.get(editorViewCtx)
+    const item = view.state.doc.resolve(view.posAtDOM(content, 0))
+    const checked = item.parent.attrs.checked
+    if (item.parent.type !== listItemSchema.type(ctx) || typeof checked !== 'boolean') return
+
+    const pos = item.before()
+    view.dispatch(view.state.tr.setNodeAttribute(pos, 'checked', !checked).setMeta('addToHistory', false))
+    if (await save()) return
+
+    view.dispatch(view.state.tr.setNodeAttribute(pos, 'checked', checked).setMeta('addToHistory', false))
+    markdown.value = editor?.getMarkdown() ?? baseline.value.markdown
+  })
+}
+
 async function save() {
   if (!editor || !ready.value || busy.value || opening.value || props.movingPage || !title.value.trim()) return
 
@@ -391,14 +437,13 @@ async function save() {
   }
   busy.value = true
   error.value = ''
-  notice.value = ''
   try {
     const saved = await savePage(props.page.id, draft)
     baseline.value = saved
     if (title.value === draft.title) title.value = saved.title
     markdown.value = editor.getMarkdown()
-    notice.value = 'Saved'
     emit('saved', saved)
+    return true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not save the page.'
   } finally {
@@ -467,7 +512,7 @@ function downloadMarkdown() {
           </div>
           <div class="grid gap-1 p-2.5 text-sm">
             <button v-if="!page.archived" type="button" class="page-action-option"
-              :disabled="!ready" @click="setEditing(true)">
+              :disabled="!ready || busy" @click="setEditing(true)">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
                 <path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z" />
               </svg>
@@ -553,11 +598,12 @@ function downloadMarkdown() {
       </dialog>
     </div>
     <div class="min-w-0">
-      <p v-if="dirty || notice" class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">{{ dirty ? 'Unsaved changes' : notice }}</p>
+      <p v-if="dirty && !editing && !busy" class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">Unsaved changes</p>
       <p v-if="error" class="mt-4 text-red-800 dark:text-red-300" role="alert">{{ error }}</p>
       <p v-else-if="!ready" class="mt-4 text-slate-600 dark:text-slate-400" role="status">Loading editor…</p>
       <p class="sr-only" role="status">{{ linkNotice }}</p>
-      <div ref="root" class="document-editor" />
+      <div ref="root" class="document-editor" :class="{ 'view-tasks-enabled': canToggleViewTasks }"
+        @click.capture="toggleViewTask" />
     </div>
   </div>
 </template>
@@ -586,6 +632,10 @@ function downloadMarkdown() {
 .document-editor .milkdown .ProseMirror {
   min-height: 55vh;
   padding: 2.5rem clamp(2rem, 7vw, 5.5rem);
+}
+
+.document-editor.view-tasks-enabled .milkdown .label-wrapper :is(.checked, .unchecked) {
+  cursor: pointer;
 }
 
 .document-editor .milkdown [data-callout] {

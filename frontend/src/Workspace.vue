@@ -24,6 +24,87 @@ const pageActionError = ref('')
 const pageActionNotice = ref('')
 const navigatorOpen = ref(true)
 const outlineOpen = ref(false)
+type Sidebar = 'navigator' | 'outline'
+
+const minSidebarWidth = 192
+const maxSidebarWidth = 336
+const sidebarWidthStorageKey = 'serpentmaster.workspace.sidebarWidths'
+
+function readSidebarWidth(width: unknown) {
+  return typeof width === 'number' && Number.isFinite(width)
+    ? Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width))
+    : 240
+}
+
+function loadSidebarWidths(): Record<Sidebar, number> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sidebarWidthStorageKey) ?? 'null')
+    return { navigator: readSidebarWidth(saved?.navigator), outline: readSidebarWidth(saved?.outline) }
+  } catch {
+    return { navigator: 240, outline: 240 }
+  }
+}
+
+const sidebarWidths = ref(loadSidebarWidths())
+
+function saveSidebarWidths() {
+  try {
+    localStorage.setItem(sidebarWidthStorageKey, JSON.stringify(sidebarWidths.value))
+  } catch {
+    // Resizing still works when browser storage is unavailable.
+  }
+}
+const sidebarDrag = ref<{ sidebar: Sidebar; pointerId: number; startX: number; startWidth: number } | null>(null)
+
+function setSidebarWidth(sidebar: Sidebar, width: number) {
+  sidebarWidths.value[sidebar] = Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width))
+}
+
+function startSidebarResize(sidebar: Sidebar, event: PointerEvent) {
+  if (event.button !== 0 || sidebarDrag.value) return
+  const handle = event.currentTarget as HTMLElement
+  handle.focus({ preventScroll: true })
+  handle.setPointerCapture(event.pointerId)
+  sidebarDrag.value = {
+    sidebar, pointerId: event.pointerId, startX: event.clientX, startWidth: sidebarWidths.value[sidebar],
+  }
+}
+
+function moveSidebarResize(event: PointerEvent) {
+  const drag = sidebarDrag.value
+  if (drag?.pointerId !== event.pointerId) return
+  const direction = drag.sidebar === 'navigator' ? 1 : -1
+  setSidebarWidth(drag.sidebar, drag.startWidth + direction * (event.clientX - drag.startX))
+}
+
+function endSidebarResize(event: PointerEvent) {
+  if (sidebarDrag.value?.pointerId !== event.pointerId) return
+  sidebarDrag.value = null
+  saveSidebarWidths()
+}
+
+function resizeSidebarWithKey(sidebar: Sidebar, event: KeyboardEvent) {
+  const direction = sidebar === 'navigator' ? 1 : -1
+  switch (event.key) {
+    case 'ArrowLeft':
+      setSidebarWidth(sidebar, sidebarWidths.value[sidebar] - direction * 16)
+      break
+    case 'ArrowRight':
+      setSidebarWidth(sidebar, sidebarWidths.value[sidebar] + direction * 16)
+      break
+    case 'Home':
+      setSidebarWidth(sidebar, minSidebarWidth)
+      break
+    case 'End':
+      setSidebarWidth(sidebar, maxSidebarWidth)
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  saveSidebarWidths()
+}
+
 const headings = ref<HeadingLink[]>([])
 const activeHeading = ref<string | null>(null)
 const outlineContents = ref<HTMLElement>()
@@ -540,7 +621,8 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
     </div>
 
     <div v-else class="workspace-layout py-4"
-      :class="{ 'navigator-open': navigatorOpen, 'outline-open': outlineOpen }">
+      :class="{ 'navigator-open': navigatorOpen, 'outline-open': outlineOpen, 'sidebar-resizing': sidebarDrag }"
+      :style="{ '--navigator-size': sidebarWidths.navigator + 'px', '--outline-size': sidebarWidths.outline + 'px' }">
       <div id="workspace-navigator" class="workspace-pane navigator-pane" :class="{ 'pane-open': navigatorOpen }"
         :inert="!navigatorOpen" :aria-hidden="!navigatorOpen">
         <div class="min-h-0 min-w-0 overflow-hidden">
@@ -669,6 +751,13 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
             </div>
           </aside>
         </div>
+        <div v-if="navigatorOpen" class="sidebar-divider" role="separator" tabindex="0"
+          aria-label="Resize workspace navigation" aria-orientation="vertical" aria-controls="workspace-navigator"
+          :aria-valuemin="minSidebarWidth" :aria-valuemax="maxSidebarWidth" :aria-valuenow="sidebarWidths.navigator"
+          @pointerdown="startSidebarResize('navigator', $event)" @pointermove="moveSidebarResize"
+          @lostpointercapture="endSidebarResize" @keydown="resizeSidebarWithKey('navigator', $event)">
+          <span class="sidebar-divider-line" aria-hidden="true"></span>
+        </div>
       </div>
 
       <div id="page-outline" class="workspace-pane outline-pane" :class="{ 'pane-open': outlineOpen }"
@@ -687,6 +776,13 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
               </li>
             </ol>
           </nav>
+        </div>
+        <div v-if="outlineOpen" class="sidebar-divider" role="separator" tabindex="0"
+          aria-label="Resize table of contents" aria-orientation="vertical" aria-controls="page-outline"
+          :aria-valuemin="minSidebarWidth" :aria-valuemax="maxSidebarWidth" :aria-valuenow="sidebarWidths.outline"
+          @pointerdown="startSidebarResize('outline', $event)" @pointermove="moveSidebarResize"
+          @lostpointercapture="endSidebarResize" @keydown="resizeSidebarWithKey('outline', $event)">
+          <span class="sidebar-divider-line" aria-hidden="true"></span>
         </div>
       </div>
 
@@ -763,7 +859,7 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
   opacity: 1;
 }
 
-.workspace-pane > div > :first-child {
+.workspace-pane > div:first-child > :first-child {
   margin-block-end: 1rem;
 }
 
@@ -771,46 +867,112 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
   @apply bg-slate-200 dark:bg-slate-700 font-semibold text-slate-950 dark:text-slate-100;
 }
 
+.sidebar-divider {
+  display: none;
+}
+
 @media (min-width: 64rem) {
   .workspace-layout {
-    --pane-width: clamp(12rem, 19vw, 15rem);
     --navigator-width: 0rem;
     --outline-width: 0rem;
+    min-height: calc(100dvh - 7rem);
     grid-template-areas: "navigator page outline";
     grid-template-columns: var(--navigator-width) minmax(0, 1fr) var(--outline-width);
     transition: grid-template-columns 200ms ease;
   }
 
   .workspace-layout.navigator-open {
-    --navigator-width: var(--pane-width);
+    --navigator-width: var(--navigator-size);
   }
 
   .workspace-layout.outline-open {
-    --outline-width: var(--pane-width);
+    --outline-width: var(--outline-size);
   }
 
   .workspace-pane,
   .workspace-pane.pane-open {
-    position: sticky;
-    top: 5rem;
-    grid-template-rows: 1fr;
-    overflow: hidden;
+    position: relative;
+    display: block;
+    align-self: stretch;
+    overflow: clip;
     transition: opacity 160ms ease;
   }
 
-  .workspace-pane > div {
-    width: var(--pane-width);
+  .workspace-pane::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    @apply rounded-xl bg-slate-50 dark:bg-slate-900;
   }
 
-  .navigator-pane > div {
+  .navigator-pane::before {
+    inset-inline: 0 1.5rem;
+  }
+
+  .outline-pane::before {
+    inset-inline: 1.5rem 0;
+  }
+
+  .workspace-pane > div:first-child {
+    position: sticky;
+    top: 5rem;
+  }
+
+  .workspace-layout.sidebar-resizing {
+    cursor: col-resize;
+    user-select: none;
+    transition: none;
+  }
+
+  .sidebar-divider {
+    position: absolute;
+    inset-block: 0;
+    display: block;
+    width: 1.5rem;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .sidebar-divider:focus {
+    outline: none;
+  }
+
+  .sidebar-divider-line {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 50%;
+    width: 1px;
+    @apply bg-slate-200 dark:bg-slate-800;
+  }
+
+  .sidebar-divider:hover .sidebar-divider-line,
+  .sidebar-divider:active .sidebar-divider-line {
+    @apply bg-slate-400 dark:bg-slate-600;
+  }
+
+  .sidebar-divider:focus-visible .sidebar-divider-line {
+    @apply bg-slate-500 dark:bg-slate-400;
+  }
+
+  .navigator-pane .sidebar-divider {
+    inset-inline-end: 0;
+  }
+
+  .outline-pane .sidebar-divider {
+    inset-inline-start: 0;
+  }
+
+  .navigator-pane > div:first-child {
+    width: var(--navigator-size);
     padding-inline-end: 1.5rem;
   }
 
-  .outline-pane > div {
+  .outline-pane > div:first-child {
+    width: var(--outline-size);
     padding-inline-start: 1.5rem;
   }
 
-  .workspace-pane > div > :first-child {
+  .workspace-pane > div:first-child > :first-child {
     margin-block-end: 0;
     max-height: calc(100vh - 6rem);
     overflow: auto;
