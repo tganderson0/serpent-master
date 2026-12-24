@@ -53,6 +53,12 @@ The API exposes `/api/v1/status`, `/api/docs`, and `/api/openapi.json`. Account 
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run `TestAuthPostgres` with `go test ./internal/server`. The test applies migrations and writes test account and session records. Password changes, account administration, and browser test automation are future work.
 
+## YouTube videos
+
+In Edit mode, choose **YouTube** from the block menu, paste a video URL, click **Embed**, then save the page. The Markdown stores only the video ID in a `::youtube` directive. Opening a page with a video loads YouTube’s embedded player, which sends requests to YouTube.
+
+Sign in to YouTube with your Premium account in the same browser profile. Browser cookie restrictions can prevent the player from recognizing your account. Videos play inline and must allow embedding.
+
 ## Jellyfin players
 
 Set `JELLYFIN_SERVERS` in `.env` to a comma-separated list of trusted Jellyfin base URLs, such as `https://media.example.com/jellyfin,http://192.168.1.20:8096`. Use URLs reachable from the app container and include Jellyfin's base path if it has one. Restart the Compose deployment to apply the setting. Use HTTPS across untrusted networks because Serpentmaster sends the Jellyfin credentials to this server when connecting.
