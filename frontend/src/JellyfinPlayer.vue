@@ -379,34 +379,29 @@ async function playPlaylistSong(index: number) {
             <path d="M3 6h3c4 0 6 12 10 12h5m-3-3 3 3-3 3M3 18h3c1.5 0 2.7-1.7 3.8-4m4.4-4c1.1-2.3 2.3-4 3.8-4h3m-3-3 3 3-3 3" />
           </svg>
         </button>
-        <template v-if="playID">
-          <button v-if="song" type="button" class="playback-toggle" title="Previous track" aria-label="Previous track"
-            :disabled="!canGoBack || queueBusy" @click="movePlaylist(-1)">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
-              stroke-linecap="round" stroke-linejoin="round" class="size-5">
-              <path d="M5 5v14M19 5 9 12l10 7Z" />
-            </svg>
-          </button>
-          <button type="button" class="playback-toggle" :title="playLabel" :aria-label="playLabel"
-            @click="togglePlayback">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
-              <path v-if="playing" d="M5 4h5v16H5zM14 4h5v16h-5z" />
-              <path v-else d="M6 3v18l15-9z" />
-            </svg>
-          </button>
-          <button v-if="song" type="button" class="playback-toggle" title="Next track" aria-label="Next track"
-            :disabled="!canAdvance || queueBusy" @click="movePlaylist(1)">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
-              stroke-linecap="round" stroke-linejoin="round" class="size-5">
-              <path d="M19 5v14M5 5l10 7-10 7Z" />
-            </svg>
-          </button>
-        </template>
-        <button v-else-if="songs.length || queueOffset !== null" type="button" class="jellyfin-button"
-          :disabled="queueBusy" @click="movePlaylist(1)">
-          {{ queueBusy ? (shuffle ? 'Preparing shuffle…' : 'Loading playlist…') : 'Play playlist' }}
+        <button v-if="playID && song" type="button" class="playback-toggle" title="Previous track" aria-label="Previous track"
+          :disabled="!canGoBack || queueBusy" @click="movePlaylist(-1)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" class="size-5">
+            <path d="M5 5v14M19 5 9 12l10 7Z" />
+          </svg>
+        </button>
+        <button v-if="playID || songs.length || queueOffset !== null" type="button" class="playback-toggle"
+          :title="playLabel" :aria-label="playLabel" :disabled="!playID && queueBusy"
+          @click="playID ? togglePlayback() : movePlaylist(1)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-5">
+            <path v-if="playID && playing" d="M5 4h5v16H5zM14 4h5v16h-5z" />
+            <path v-else d="M6 3v18l15-9z" />
+          </svg>
         </button>
         <span v-else>This playlist has no songs.</span>
+        <button v-if="playID && song" type="button" class="playback-toggle" title="Next track" aria-label="Next track"
+          :disabled="!canAdvance || queueBusy" @click="movePlaylist(1)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" class="size-5">
+            <path d="M19 5v14M5 5l10 7-10 7Z" />
+          </svg>
+        </button>
         <button type="button" class="playback-toggle" :title="repeatLabel" :aria-label="repeatLabel"
           :data-active="repeatMode !== 'off'" @click="cycleRepeat">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -439,7 +434,9 @@ async function playPlaylistSong(index: number) {
     </div>
 
     <div v-if="selection.id && isPlaylist" class="grid gap-2">
-      <div v-if="song && queueBusy && shuffle && !playlistOpen" role="status">Preparing shuffle…</div>
+      <div v-if="queueBusy && !playlistOpen && (!playID || (song && shuffle))" role="status">
+        {{ shuffle ? 'Preparing shuffle…' : 'Loading playlist…' }}
+      </div>
       <div v-if="queueError && !playlistOpen" role="alert" class="text-red-800 dark:text-red-300">{{ queueError }}</div>
 
       <div @keydown.esc="playlistOpen && closePlaylistList()">

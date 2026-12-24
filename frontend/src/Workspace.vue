@@ -22,8 +22,32 @@ const archivedFolders = computed(() => folders.value.filter((folder) => folder.a
 const pageActionBusy = ref(false)
 const pageActionError = ref('')
 const pageActionNotice = ref('')
-const navigatorOpen = ref(true)
-const outlineOpen = ref(false)
+const sidebarOpenStorageKey = 'serpentmaster.workspace.sidebarOpen'
+
+function loadSidebarOpen() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sidebarOpenStorageKey) ?? 'null')
+    return {
+      navigator: typeof saved?.navigator === 'boolean' ? saved.navigator : true,
+      outline: typeof saved?.outline === 'boolean' ? saved.outline : false,
+    }
+  } catch {
+    return { navigator: true, outline: false }
+  }
+}
+
+const savedSidebarOpen = loadSidebarOpen()
+const navigatorOpen = ref(savedSidebarOpen.navigator)
+const outlineOpen = ref(savedSidebarOpen.outline)
+
+watch([navigatorOpen, outlineOpen], ([navigator, outline]) => {
+  try {
+    localStorage.setItem(sidebarOpenStorageKey, JSON.stringify({ navigator, outline }))
+  } catch {
+    // Toggling still works when browser storage is unavailable.
+  }
+})
+
 type Sidebar = 'navigator' | 'outline'
 
 const minSidebarWidth = 192
@@ -385,7 +409,6 @@ onScopeDispose(() => {
 
 watch(pageId, () => {
   pageActionError.value = ''
-  outlineOpen.value = false
   headings.value = []
   activeHeading.value = null
 })
@@ -599,7 +622,14 @@ async function changePage(action: 'archive' | 'restore' | 'delete') {
       <h1 class="sr-only">Workspace</h1>
       <div class="flex items-center gap-2">
         <RouterLink v-if="!loading && !signedOut" :to="{ name: 'settings' }"
-          class="rounded-md px-2 py-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800">Settings</RouterLink>
+          aria-label="Settings" title="Settings"
+          class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" class="size-5">
+            <path d="M10 3h4l.6 2.5 1.5.9 2.5-.8 2 3.4-1.9 1.8v2.4l1.9 1.8-2 3.4-2.5-.8-1.5.9L14 21h-4l-.6-2.5-1.5-.9-2.5.8-2-3.4 1.9-1.8v-2.4L3.4 9l2-3.4 2.5.8 1.5-.9L10 3Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </RouterLink>
         <ThemeToggle />
         <button v-if="currentPage" type="button"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
