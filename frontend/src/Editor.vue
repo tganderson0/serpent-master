@@ -795,6 +795,12 @@ function downloadMarkdown() {
   --document-gutter: clamp(1rem, 7vw, 5.5rem);
 }
 
+@media (width < 40rem) {
+  .document-page {
+    --document-gutter: 0.5rem;
+  }
+}
+
 .document-page-controls {
   margin-inline: var(--document-gutter);
 }
@@ -821,6 +827,7 @@ function downloadMarkdown() {
 
 .document-editor .milkdown .ProseMirror {
   min-height: 55vh;
+  overflow-wrap: anywhere;
   padding: 1.25rem var(--document-gutter) 2.5rem;
 }
 

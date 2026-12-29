@@ -38,7 +38,7 @@ function embed() {
     </template>
     <div v-else-if="!editing">No YouTube video selected</div>
     <form v-if="editing && (!id || changing)" class="flex flex-wrap items-center gap-3" @submit.prevent="embed">
-      <input v-model="input" class="min-w-0 flex-1 rounded-md border px-3 py-2"
+      <input v-model="input" class="min-w-0 flex-1 basis-48 rounded-md border px-3 py-2"
         aria-label="YouTube video URL" placeholder="Paste a YouTube video URL" @input="invalid = false">
       <button type="submit" class="rounded-md bg-red-700 px-3 py-2 text-white">Embed</button>
       <button v-if="id" type="button" @click="reset">Cancel</button>

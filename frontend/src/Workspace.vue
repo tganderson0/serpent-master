@@ -904,8 +904,8 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
 </script>
 
 <template>
-  <main class="w-full px-4 py-6">
-    <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
+  <main class="w-full px-3 sm:px-4 sm:py-6">
+    <header class="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
       <div class="flex flex-wrap items-center gap-3">
         <button v-if="!loading && !workspaceError" type="button"
           class="inline-flex items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -921,7 +921,7 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
         <RouterLink to="/" class="font-semibold text-slate-900 dark:text-slate-100 hover:underline">Serpentmaster</RouterLink>
       </div>
       <h1 class="sr-only">Workspace</h1>
-      <div class="flex items-center gap-2">
+      <div class="flex w-full flex-wrap items-center justify-between gap-1 min-[30rem]:w-auto min-[30rem]:gap-2">
         <button v-if="searchAvailable" type="button" aria-label="Search workspace" aria-haspopup="dialog"
           aria-controls="workspace-search" aria-keyshortcuts="Meta+K Control+K" data-tooltip="Search workspace (⌘K / Ctrl+K)"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"

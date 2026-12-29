@@ -364,14 +364,14 @@ async function playPlaylistSong(index: number) {
         <JellyfinCover v-if="selection.id" :id="selection.id" :kind="selection.kind" class="size-14" />
         <div class="min-w-0">
           <div class="text-xs font-medium text-slate-600 dark:text-slate-300">Jellyfin{{ isPlaylist ? ' playlist' : '' }}</div>
-          <div class="truncate font-semibold" :data-tooltip="selection.label">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
+          <div class="line-clamp-2 font-semibold" :data-tooltip="selection.label">{{ selection.label || (selection.id ? 'Jellyfin track' : 'Choose a song or playlist') }}</div>
         </div>
       </div>
     </div>
 
-    <div v-if="selection.id" class="grid min-w-0 gap-2">
-      <div v-if="song" class="truncate text-center" :data-tooltip="mediaLabel(song)" aria-live="polite">{{ mediaLabel(song) }}</div>
-      <div class="flex items-center justify-center gap-2" role="group" aria-label="Playback controls">
+    <div v-if="selection.id" class="grid min-w-0 grid-cols-1 gap-2">
+      <div v-if="song" class="line-clamp-2 text-center" :data-tooltip="mediaLabel(song)" aria-live="polite">{{ mediaLabel(song) }}</div>
+      <div class="flex flex-wrap items-center justify-center gap-1 sm:gap-2" role="group" aria-label="Playback controls">
         <button v-if="isPlaylist" type="button" class="playback-toggle" data-tooltip="Shuffle playlist"
           aria-label="Shuffle playlist" :aria-pressed="shuffle" :disabled="queueBusy" @click="toggleShuffle">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -412,7 +412,7 @@ async function playPlaylistSong(index: number) {
         </button>
       </div>
       <div v-if="playID" class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums">
-        <div class="flex flex-1 basis-48 items-center gap-2">
+        <div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
           <span>{{ clock(elapsed) }}</span>
           <input type="range" aria-label="Seek" min="0" :max="duration" step="0.1" :value="elapsed"
             :aria-valuetext="clock(elapsed) + ' of ' + clock(duration)" :disabled="!duration"
@@ -433,7 +433,7 @@ async function playPlaylistSong(index: number) {
       </div>
     </div>
 
-    <div v-if="selection.id && isPlaylist" class="grid gap-2">
+    <div v-if="selection.id && isPlaylist" class="grid grid-cols-1 gap-2">
       <div v-if="queueBusy && !playlistOpen && (!playID || (song && shuffle))" role="status">
         {{ shuffle ? 'Preparing shuffle…' : 'Loading playlist…' }}
       </div>
@@ -506,7 +506,7 @@ async function playPlaylistSong(index: number) {
               <button type="button" class="media-result" @click="choose(item)">
                 <JellyfinCover :id="item.id" :kind="item.kind" :available="item.has_cover" class="size-9" />
                 <span class="min-w-0">
-                  <span class="block truncate font-semibold">{{ item.name }}</span>
+                  <span class="line-clamp-2 font-semibold">{{ item.name }}</span>
                   <span v-if="item.artist || item.album" class="block truncate text-xs text-slate-600 dark:text-slate-300">
                     {{ [item.artist, item.album].filter(Boolean).join(' · ') }}
                   </span>
@@ -538,7 +538,9 @@ async function playPlaylistSong(index: number) {
 
 /* Crepe resets padding, margins, borders, and focus outlines inside the editor. */
 .jellyfin-player {
-  @apply my-4 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-700 dark:bg-slate-900;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  @apply my-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm sm:p-4 dark:border-slate-700 dark:bg-slate-900;
 }
 
 .jellyfin-button {
@@ -611,7 +613,7 @@ async function playPlaylistSong(index: number) {
 }
 
 .media-result {
-  @apply grid min-h-12 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left hover:bg-violet-50 dark:hover:bg-violet-950/50 sm:px-4;
+  @apply grid min-h-12 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 py-2 text-left sm:gap-3 hover:bg-violet-50 dark:hover:bg-violet-950/50 sm:px-4;
 }
 
 [role="listitem"] + [role="listitem"] .media-result {

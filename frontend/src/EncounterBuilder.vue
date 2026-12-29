@@ -243,11 +243,11 @@ function setHp(member: Combatant, event: Event) {
 <style scoped>
 @reference "./style.css";
 .milkdown .encounter {
-  @apply my-4 grid min-w-0 gap-3 rounded-lg border border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900;
+  @apply my-4 grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900;
   white-space: normal;
 }
 .encounter .choice {
-  @apply flex items-center justify-between gap-3 border-t border-slate-300 pt-2 dark:border-slate-700;
+  @apply flex flex-wrap items-center justify-between gap-3 border-t border-slate-300 pt-2 dark:border-slate-700;
 }
 .encounter input {
   @apply w-18 rounded-md border border-slate-400 px-2 py-1 tabular-nums;

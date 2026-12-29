@@ -131,7 +131,7 @@ function receivePreview(event: Event) {
       <button v-if="editing" type="button" class="text-sm" @click="changing = true">Change link</button>
     </div>
     <form v-else-if="editing" class="flex flex-wrap items-center gap-3" @submit.prevent="save">
-      <input v-model="input" class="min-w-0 flex-1 rounded-md border px-3 py-2"
+      <input v-model="input" class="min-w-0 flex-1 basis-48 rounded-md border px-3 py-2"
         aria-label="D&D Beyond URL" placeholder="Paste a D&D Beyond URL" @input="invalid = false">
       <button type="submit" class="beyond-primary">{{ url ? 'Update link' : 'Add link' }}</button>
       <button v-if="url" type="button" @click="reset">Cancel</button>
