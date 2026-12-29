@@ -12,6 +12,7 @@ const router = createRouter({
     { path: '/', name: 'home', component: { render: () => h(Home) } },
     { path: '/profile', alias: '/settings', name: 'profile', component: Home },
     { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
+    { path: '/share/:token', name: 'share-link', component: () => import('./ShareLink.vue') },
     { path: '/help/markdown', name: 'markdown-help', component: () => import('./EditorHelp.vue'),
       props: { topic: 'markdown' } },
     { path: '/help/keyboard-shortcuts', name: 'keyboard-shortcuts-help', component: () => import('./EditorHelp.vue'),

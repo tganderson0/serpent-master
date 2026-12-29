@@ -5,7 +5,7 @@ import { LanguageDescription, LanguageSupport, StreamLanguage, syntaxHighlightin
 import { languages } from '@codemirror/language-data'
 import { classHighlighter } from '@lezer/highlight'
 import { Crepe } from '@milkdown/crepe'
-import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
+import { commandsCtx, editorViewCtx, parserCtx, serializerCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import {
   bulletListSchema,
@@ -25,7 +25,10 @@ import { encounterBlock, encounterBlockView } from './encounterBlock'
 import type { EncounterMonster } from './encounter'
 import { headingLinks, type HeadingLink } from './headingLinks'
 import { useEditorSettings } from './stores/editorSettings'
-import { savePage, type Folder, type Page, type PageSummary } from './workspaceApi'
+import { loadPage, savePage, WorkspaceError, type Folder, type Page, type PageSummary } from './workspaceApi'
+import { mergeMarkdown, mergeValue, type MergePart } from './pageMerge'
+import SaveConflict from './SaveConflict.vue'
+import PageActionIcon from './PageActionIcon.vue'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 
@@ -80,6 +83,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   saved: [page: Page]
+  share: []
   pageAction: [action: 'archive' | 'restore' | 'delete']
   headings: [items: HeadingLink[]]
   activeHeading: [id: string | null]
@@ -105,8 +109,20 @@ const folderId = ref(props.page.folder_id ?? '')
 const markdown = ref(props.page.markdown)
 const busy = ref(false)
 const opening = ref(false)
+const mayEdit = computed(() => props.page.access !== 'view')
+type Draft = Pick<Page, 'title' | 'folder_id' | 'markdown' | 'revision'>
+type MetadataConflict = {
+  key: 'title' | 'folder_id'
+  label: string
+  yours: string
+  latest: string
+  yourLabel: string
+  latestLabel: string
+}
+const conflict = shallowRef<{ latest: Page; draft: Draft; parts: MergePart[]; metadata: MetadataConflict[]; publish: boolean }>()
+let conflictVersion = 0
 const canStartEditing = computed(() =>
-  !props.page.archived && ready.value && !busy.value && !opening.value && !props.pageActionBusy,
+  mayEdit.value && !props.page.archived && ready.value && !busy.value && !opening.value && !props.pageActionBusy,
 )
 const root = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
@@ -134,7 +150,7 @@ const dirty = computed(() =>
   markdown.value.trimEnd() !== baseline.value.markdown.trimEnd(),
 )
 const canWritePage = computed(() =>
-  ready.value && !props.page.archived && !props.pageActionBusy && !busy.value && !opening.value &&
+  mayEdit.value && !conflict.value && ready.value && !props.page.archived && !props.pageActionBusy && !busy.value && !opening.value &&
   !props.movingPage && !pendingNavigation.value && title.value.trim().length > 0,
 )
 const canSaveEdits = computed(() => editing.value && canWritePage.value && dirty.value)
@@ -157,7 +173,7 @@ watch([canAutosave, title, folderId, markdown], ([enabled], _previous, onCleanup
   onCleanup(() => window.clearTimeout(timer))
 })
 const canToggleViewTasks = computed(() =>
-  ready.value && !editing.value && !props.page.archived && !props.pageActionBusy &&
+  mayEdit.value && !conflict.value && ready.value && !editing.value && !props.page.archived && !props.pageActionBusy &&
   !props.movingPage && !busy.value && !opening.value && !dirty.value,
 )
 
@@ -194,7 +210,7 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 function hasUnsavedChanges() {
-  return busy.value || dirty.value || (ready.value && editor?.getMarkdown().trimEnd() !== baseline.value.markdown.trimEnd())
+  return !!conflict.value || busy.value || dirty.value || (ready.value && editor?.getMarkdown().trimEnd() !== baseline.value.markdown.trimEnd())
 }
 
 function canRenamePage() {
@@ -459,7 +475,7 @@ onBeforeUnmount(() => {
 })
 
 async function setEditing(value: boolean) {
-  if (!editor || !ready.value) return
+  if (!editor || !ready.value || (value && !mayEdit.value)) return
   if (value) pageActionsDialog.value?.close()
   editor.setReadonly(!value)
   editing.value = value
@@ -541,7 +557,7 @@ async function saveEdits(publish: boolean) {
   saveNotice.value = ''
   publishing.value = publish
   try {
-    if (!await save()) return
+    if (!await save(undefined, publish)) return
     if (publish) await setEditing(false)
     saveNotice.value = 'Page saved successfully.'
     saveNoticeTimer = window.setTimeout(() => { saveNotice.value = '' }, 4000)
@@ -550,30 +566,100 @@ async function saveEdits(publish: boolean) {
   }
 }
 
-async function save(markdownToSave?: string) {
+async function save(markdownToSave?: string, publish = false) {
   if (!editor || !canWritePage.value) return
-
-  const draft = {
+  return persist({
     title: title.value,
     folder_id: folderId.value || null,
     markdown: markdownToSave ?? editor.getMarkdown(),
     revision: baseline.value.revision,
-  }
+  }, baseline.value, publish)
+}
+
+function metadataConflict(key: MetadataConflict['key'], yours: string, latest: string): MetadataConflict {
+  const folderLabel = (id: string) => id
+    ? props.folders.find(({ folder }) => folder.id === id)?.path ?? 'Folder'
+    : 'Top level'
+  return key === 'title'
+    ? { key, label: 'Page title', yours, latest, yourLabel: yours, latestLabel: latest }
+    : { key, label: 'Folder', yours, latest, yourLabel: folderLabel(yours), latestLabel: folderLabel(latest) }
+}
+
+async function persist(draft: Draft, base: Page, publish: boolean) {
+  const instance = editor
+  if (!instance || busy.value) return false
   busy.value = true
+  instance.setReadonly(true)
   error.value = ''
   try {
-    const saved = await savePage(props.page.id, draft)
-    saveFailed.value = false
-    baseline.value = saved
-    if (title.value === draft.title) title.value = saved.title
-    markdown.value = editor.getMarkdown()
-    emit('saved', saved)
-    return true
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let saved: Page
+      try {
+        saved = await savePage(props.page.id, draft)
+      } catch (cause) {
+        if (!(cause instanceof WorkspaceError) || cause.status !== 409) throw cause
+        const latest = await loadPage(props.page.id)
+        if (latest.archived) throw new Error('This page was archived while you were editing.')
+        if (latest.access === 'view') throw new Error('You now have view access to this page.')
+        latest.markdown = instance.editor.action(ctx =>
+          ctx.get(serializerCtx)(ctx.get(parserCtx)(latest.markdown)))
+        const mergedTitle = mergeValue(base.title, draft.title, latest.title)
+        const mergedFolder = latest.access === 'owner'
+          ? mergeValue(base.folder_id, draft.folder_id, latest.folder_id)
+          : { value: latest.folder_id, conflict: false }
+        const parts = mergeMarkdown(base.markdown, draft.markdown, latest.markdown)
+        const metadata: MetadataConflict[] = []
+        if (mergedTitle.conflict) metadata.push(metadataConflict('title', draft.title, latest.title))
+        if (mergedFolder.conflict) metadata.push(metadataConflict('folder_id', draft.folder_id ?? '', latest.folder_id ?? ''))
+        const mergedDraft = {
+          title: mergedTitle.value, folder_id: mergedFolder.value, revision: latest.revision, markdown: draft.markdown,
+        }
+        if (metadata.length || parts.some(part => 'base' in part)) {
+          conflictVersion++
+          conflict.value = { latest, draft: mergedDraft, parts, metadata, publish }
+          saveFailed.value = true
+          return false
+        }
+        draft = { ...mergedDraft, markdown: parts.map(part => 'text' in part ? part.text : '').join('') }
+        base = latest
+        continue
+      }
+
+      conflict.value = undefined
+      if (instance.getMarkdown() !== saved.markdown) instance.editor.action(replaceAll(saved.markdown))
+      markdown.value = instance.getMarkdown()
+      baseline.value = { ...saved, markdown: markdown.value }
+      title.value = saved.title
+      folderId.value = saved.folder_id ?? ''
+      saveFailed.value = false
+      emit('saved', saved)
+      return true
+    }
+    throw new Error('The page kept changing during the save. Try again.')
   } catch (cause) {
     saveFailed.value = true
     error.value = cause instanceof Error ? cause.message : 'Could not save the page.'
+    return false
   } finally {
     busy.value = false
+    instance.setReadonly(!editing.value)
+  }
+}
+
+async function resolveConflict(markdown: string, values: string[]) {
+  const pending = conflict.value
+  if (!pending) return
+  const draft = { ...pending.draft, markdown }
+  pending.metadata.forEach(({ key }, index) => {
+    const value = values[index] ?? ''
+    if (key === 'title') draft.title = value
+    else draft.folder_id = value || null
+  })
+  if (await persist(draft, pending.latest, pending.publish)) {
+    if (pending.publish) await setEditing(false)
+    saveNotice.value = 'Merged page saved.'
+    window.clearTimeout(saveNoticeTimer)
+    saveNoticeTimer = window.setTimeout(() => { saveNotice.value = '' }, 4000)
   }
 }
 
@@ -612,7 +698,7 @@ function downloadMarkdown() {
       <header v-if="!editing" class="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <h2 class="min-w-0 flex-1 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{{ title }}</h2>
         <span v-if="page.archived" class="text-sm text-slate-600 dark:text-slate-400">Archived</span>
-        <button v-if="!page.archived" type="button" aria-label="Edit page"
+        <button v-if="mayEdit && !page.archived" type="button" aria-label="Edit page"
           aria-keyshortcuts="Meta+E Control+E" data-tooltip="Edit page (⌘E / Ctrl+E)"
           class="page-action-icon border border-slate-300 dark:border-slate-600"
           :disabled="!canStartEditing" @click="setEditing(true)">
@@ -652,7 +738,12 @@ function downloadMarkdown() {
               </svg>
               Download Markdown
             </button>
-            <button type="button" class="page-action-option"
+            <button v-if="page.access === 'owner' && !page.archived" type="button" class="page-action-option"
+              @click="pageActionsDialog?.close(); emit('share')">
+              <PageActionIcon name="share" class="size-5" />
+              Share
+            </button>
+            <button v-if="page.access === 'owner'" type="button" class="page-action-option"
               :disabled="dirty || busy || opening" @click="requestPageAction(page.archived ? 'restore' : 'archive')">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
                 <path v-if="page.archived" d="M4 11a8 8 0 1 1 2 6M4 5v6h6" />
@@ -660,7 +751,7 @@ function downloadMarkdown() {
               </svg>
               {{ page.archived ? 'Restore' : 'Archive' }}
             </button>
-            <div class="mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+            <div v-if="page.access === 'owner'" class="mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
               <button type="button" class="page-action-option text-red-800 dark:text-red-300"
                 :disabled="dirty || busy || opening" @click="requestPageAction('delete')">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
@@ -677,12 +768,12 @@ function downloadMarkdown() {
         <div class="flex flex-wrap items-end gap-3">
           <label class="min-w-40 flex-1 text-sm font-medium">
             Page title
-            <input v-model="title" required maxlength="120" :disabled="publishing"
+            <input v-model="title" required maxlength="120" :disabled="publishing || busy"
               class="mt-1 block w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5">
           </label>
-          <label class="max-w-full text-sm font-medium">
+          <label v-if="page.access === 'owner'" class="max-w-full text-sm font-medium">
             Folder
-            <select v-model="folderId" :disabled="publishing" class="mt-1 block max-w-60 rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1.5">
+            <select v-model="folderId" :disabled="publishing || busy" class="mt-1 block max-w-60 rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1.5">
               <option value="">Top level</option>
               <option v-for="{ folder, path } in folders" :key="folder.id" :value="folder.id">{{ path }}</option>
             </select>
@@ -726,6 +817,8 @@ function downloadMarkdown() {
           </span>
         </div>
       </form>
+      <SaveConflict v-if="conflict" :key="conflictVersion" :parts="conflict.parts" :metadata="conflict.metadata"
+        :busy="busy" :error="error" @resolve="resolveConflict" @cancel="conflict = undefined; error = ''" />
       <dialog ref="unsavedChangesDialog" aria-labelledby="unsaved-changes-title"
         aria-describedby="unsaved-changes-description"
         @close="finishNavigation(unsavedChangesDialog?.returnValue === 'discard')"

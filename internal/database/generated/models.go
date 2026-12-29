@@ -51,3 +51,25 @@ type User struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 }
+
+type WorkspaceShare struct {
+	ID          pgtype.UUID
+	PageID      pgtype.UUID
+	FolderID    pgtype.UUID
+	RecipientID pgtype.UUID
+	Role        string
+	Invitation  bool
+	SingleUse   bool
+	ExpiresAt   pgtype.Timestamptz
+	Consumed    bool
+	SourceID    pgtype.UUID
+}
+
+type WorkspaceShareTarget struct {
+	ID         pgtype.UUID
+	OwnerID    pgtype.UUID
+	Kind       string
+	Label      string
+	AncestorID pgtype.UUID
+	Visible    pgtype.Bool
+}

@@ -46,6 +46,7 @@ type pageSummary struct {
 }
 
 type page struct {
+	Access    string  `json:"access" enum:"owner,edit,view"`
 	ID        string  `json:"id" format:"uuid"`
 	FolderID  *string `json:"folder_id" format:"uuid"`
 	Title     string  `json:"title"`
@@ -57,6 +58,7 @@ type page struct {
 
 type workspaceResponse struct {
 	Body struct {
+		SharedItems   []sharedItem  `json:"shared_items"`
 		Folders       []folder      `json:"folders"`
 		Pages         []pageSummary `json:"pages"`
 		ArchivedPages []pageSummary `json:"archived_pages"`
@@ -187,7 +189,7 @@ func Register(api huma.API, service *Service) {
 	}, service.getPage)
 	huma.Register(api, huma.Operation{
 		OperationID: "update-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}",
-		MaxBodyBytes: 6*maxMarkdownBytes + 4096, Errors: []int{401, 404, 409, 413},
+		MaxBodyBytes: 6*maxMarkdownBytes + 4096, Errors: []int{401, 403, 404, 409, 413},
 	}, service.updatePage)
 	huma.Register(api, huma.Operation{
 		OperationID: "rename-page", Method: http.MethodPut, Path: "/api/v1/pages/{id}/name",
@@ -201,6 +203,7 @@ func Register(api huma.API, service *Service) {
 		OperationID: "delete-page", Method: http.MethodDelete, Path: "/api/v1/pages/{id}",
 		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404, 409},
 	}, service.deletePage)
+	service.registerSharing(api)
 }
 
 func (s *Service) owner(ctx context.Context) (pgtype.UUID, error) {
@@ -219,7 +222,18 @@ func (s *Service) list(ctx context.Context, _ *struct{}) (*workspaceResponse, er
 	if err != nil {
 		return nil, s.databaseError(ctx, "list workspace", err)
 	}
+	shared, err := s.queries.ListSharedWorkspace(ctx, owner)
+	if err != nil {
+		return nil, s.databaseError(ctx, "list shared workspace", err)
+	}
 	out := &workspaceResponse{}
+	out.Body.SharedItems = make([]sharedItem, 0, len(shared))
+	for _, item := range shared {
+		out.Body.SharedItems = append(out.Body.SharedItems, sharedItem{
+			ID: item.ID.String(), ParentID: optionalID(item.ParentID), Label: item.Label,
+			IsFolder: item.IsFolder, CanEdit: item.CanEdit, OwnerName: item.OwnerName,
+		})
+	}
 	out.Body.Folders = []folder{}
 	out.Body.Pages = []pageSummary{}
 	out.Body.ArchivedPages = []pageSummary{}
@@ -431,11 +445,13 @@ func (s *Service) getPage(ctx context.Context, input *getPageInput) (*pageRespon
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.queries.GetPage(ctx, generated.GetPageParams{OwnerID: owner, ID: id})
+	row, err := s.queries.GetAccessiblePage(ctx, generated.GetAccessiblePageParams{AccountID: owner, ID: id})
 	if err != nil {
 		return nil, s.databaseError(ctx, "get page", err)
 	}
-	return respondPage(p), nil
+	out := respondPage(row.Page)
+	out.Body.Access = row.Role
+	return out, nil
 }
 
 func (s *Service) updatePage(ctx context.Context, input *updatePageInput) (*pageResponse, error) {
@@ -461,20 +477,44 @@ func (s *Service) updatePage(ctx context.Context, input *updatePageInput) (*page
 	if strings.ContainsRune(input.Body.Markdown, 0) {
 		return nil, huma.Error422UnprocessableEntity("Page Markdown cannot contain NUL characters.")
 	}
-	p, err := s.queries.UpdatePage(ctx, generated.UpdatePageParams{
-		OwnerID: owner, ID: id, Revision: input.Body.Revision,
-		Title: title, FolderID: folderID, Markdown: input.Body.Markdown,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		_, err = s.queries.GetPage(ctx, generated.GetPageParams{OwnerID: owner, ID: id})
-		if err == nil {
-			return nil, huma.Error409Conflict("This page changed since you opened it. Download your edits before reopening the page.")
+	access := generated.GetAccessiblePageParams{AccountID: owner, ID: id}
+	current, err := s.queries.GetAccessiblePage(ctx, access)
+	if err != nil {
+		return nil, s.databaseError(ctx, "get page", err)
+	}
+	if current.Role == "view" {
+		return nil, huma.Error403Forbidden("You have view access to this page.")
+	}
+	var p generated.Page
+	if current.Role == "owner" {
+		p, err = s.queries.UpdatePage(ctx, generated.UpdatePageParams{
+			OwnerID: owner, ID: id, Revision: input.Body.Revision,
+			Title: title, FolderID: folderID, Markdown: input.Body.Markdown,
+		})
+	} else {
+		if current.Page.Revision == input.Body.Revision && folderID != current.Page.FolderID {
+			return nil, huma.Error403Forbidden("Only the owner can move this page.")
 		}
+		p, err = s.queries.UpdateSharedPage(ctx, generated.UpdateSharedPageParams{
+			AccountID: owner, ID: id, Revision: input.Body.Revision, Title: title, Markdown: input.Body.Markdown,
+		})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		latest, lookupErr := s.queries.GetAccessiblePage(ctx, access)
+		if lookupErr != nil {
+			return nil, s.databaseError(ctx, "get page after save", lookupErr)
+		}
+		if latest.Role == "view" {
+			return nil, huma.Error403Forbidden("You have view access to this page.")
+		}
+		return nil, huma.Error409Conflict("This page changed since you opened it.")
 	}
 	if err != nil {
 		return nil, s.databaseError(ctx, "update page", err)
 	}
-	return respondPage(p), nil
+	out := respondPage(p)
+	out.Body.Access = current.Role
+	return out, nil
 }
 
 func (s *Service) renamePage(ctx context.Context, input *renamePageInput) (*pageResponse, error) {
@@ -554,7 +594,7 @@ func (s *Service) pageMutationConflict(ctx context.Context, owner, id pgtype.UUI
 
 func respondPage(p generated.Page) *pageResponse {
 	return &pageResponse{Body: page{
-		ID: p.ID.String(), FolderID: optionalID(p.FolderID), Title: p.Title,
+		Access: "owner", ID: p.ID.String(), FolderID: optionalID(p.FolderID), Title: p.Title,
 		Markdown: p.Markdown, Revision: p.Revision, Archived: p.Archived, SortOrder: optionalSortOrder(p.SortOrder),
 	}}
 }

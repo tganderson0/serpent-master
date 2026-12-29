@@ -501,6 +501,118 @@ func TestAuthPostgres(t *testing.T) {
 			t.Fatalf("unexpected page after mixed reorder: %v", page)
 		}
 
+		// Shares are scoped to accounts and inherited by future descendants.
+		{
+			third := "test_" + strings.ToLower(rand.Text()[:15])
+			defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", third)
+			call(otherAuthRouter, "POST", "register", credentials(third, password), nil, 201)
+			thirdCookie := call(otherAuthRouter, "POST", "login", credentials(third, password), nil, 200).Result().Cookies()[0]
+
+			shareFolder := "/shares/folder/" + firstFolder
+			sharePage := "/shares/page/" + secondPage
+			secondPath := "/pages/" + secondPage
+			grant := func(target, name, role string) string {
+				return decode(call(router, "POST", target, encode(map[string]any{
+					"username": name, "role": role,
+				}), next, 201))["id"].(string)
+			}
+			redeem := func(id string, cookie *http.Cookie, status int) {
+				call(router, "POST", "/shares/redeem", encode(map[string]any{"token": id}), cookie, status)
+			}
+			access := func(path string, cookie *http.Cookie, role string) {
+				if page := decode(call(router, "GET", path, "", cookie, 200)); page["access"] != role {
+					t.Fatalf("got access %v, want %s", page["access"], role)
+				}
+			}
+
+			call(router, "POST", shareFolder, `{"role":"view"}`, otherCookie, 404)
+			folderGrant := grant(shareFolder, strings.ToUpper(other), "view")
+			futureFolder := decode(call(router, "POST", "/folders", encode(map[string]any{
+				"parent_id": firstFolder, "name": "Future folder",
+			}), next, 201))["id"].(string)
+			futurePage := decode(call(router, "POST", "/pages", encode(map[string]any{
+				"folder_id": futureFolder, "title": "Future page",
+			}), next, 201))["id"].(string)
+			futurePath := "/pages/" + futurePage
+			access(futurePath, otherCookie, "view")
+			update := func(folder any, revision int) string {
+				return encode(map[string]any{"folder_id": folder, "revision": revision, "markdown": "Shared text", "title": "Shared page"})
+			}
+			call(router, "PUT", futurePath, update(futureFolder, 1), otherCookie, 403)
+			viewIndex := decode(call(router, "GET", "/workspace", "", otherCookie, 200))
+			var found bool
+			for _, value := range viewIndex["shared_items"].([]any) {
+				item := value.(map[string]any)
+				if item["id"] == futurePage {
+					found = item["parent_id"] == futureFolder && item["can_edit"] == false
+				}
+			}
+			if !found {
+				t.Fatalf("missing inherited share: %v", viewIndex)
+			}
+
+			if got := grant(shareFolder, other, "edit"); got != folderGrant {
+				t.Fatal("changing a direct share should update its existing grant")
+			}
+			access(futurePath, otherCookie, "edit")
+			call(router, "PUT", futurePath, update(nil, 1), otherCookie, 403)
+			call(router, "PUT", futurePath, update(futureFolder, 1), otherCookie, 200)
+			call(router, "PUT", futurePath, update(futureFolder, 1), otherCookie, 409)
+			call(router, "GET", "/shares/page/"+futurePage, "", otherCookie, 404)
+			call(router, "DELETE", futurePath+"?revision=2", "", otherCookie, 404)
+
+			invite := decode(call(router, "POST", sharePage, encode(map[string]any{
+				"role": "view", "single_use": true, "expires_at": time.Now().Add(time.Hour),
+			}), next, 201))["id"].(string)
+			redeem(invite, next, 200) // Existing access does not consume the link.
+			redeem(invite, otherCookie, 200)
+			redeem(invite, thirdCookie, 404)
+			if _, err := pool.Exec(ctx, "UPDATE workspace_shares SET expires_at = now() WHERE id = $1", invite); err != nil {
+				t.Fatal(err)
+			}
+			redeem(invite, otherCookie, 200)
+			access(secondPath, otherCookie, "view")
+			call(router, "DELETE", sharePage+"/"+invite, "", next, 204)
+			call(router, "GET", secondPath, "", otherCookie, 404)
+
+			viewGrant := grant(sharePage, other, "view")
+			permissionPath := sharePage + "/" + viewGrant
+			call(router, "PUT", permissionPath, `{"role":"edit"}`, otherCookie, 404)
+			call(router, "PUT", permissionPath, `{"role":"edit"}`, next, 204)
+			access(secondPath, otherCookie, "edit")
+			call(router, "PUT", permissionPath, `{"role":"view"}`, next, 204)
+			access(secondPath, otherCookie, "view")
+
+			expiredEdit := decode(call(router, "POST", sharePage, encode(map[string]any{
+				"role": "edit", "expires_at": time.Now().Add(time.Hour),
+			}), next, 201))["id"].(string)
+			if _, err := pool.Exec(ctx, "UPDATE workspace_shares SET expires_at = now() WHERE id = $1", expiredEdit); err != nil {
+				t.Fatal(err)
+			}
+			redeem(expiredEdit, otherCookie, 200)
+			access(secondPath, otherCookie, "view")
+
+			editInvite := decode(call(router, "POST", sharePage, `{"role":"edit","single_use":true}`, next, 201))["id"].(string)
+			redeem(editInvite, otherCookie, 200)
+			access(secondPath, otherCookie, "edit")
+			redeem(editInvite, thirdCookie, 404)
+			call(router, "DELETE", sharePage+"/"+editInvite, "", next, 204)
+			access(secondPath, otherCookie, "view")
+
+			unlimited := decode(call(router, "POST", sharePage, `{"role":"edit"}`, next, 201))["id"].(string)
+			redeem(unlimited, otherCookie, 200)
+			access(secondPath, otherCookie, "edit")
+			redeem(unlimited, thirdCookie, 200)
+			access(secondPath, thirdCookie, "edit")
+			call(router, "GET", sharePage, "", next, 200)
+
+			call(router, "DELETE", shareFolder+"/"+folderGrant, "", next, 204)
+			call(router, "GET", futurePath, "", otherCookie, 404)
+			folderInvite := decode(call(router, "POST", shareFolder, `{"role":"view"}`, next, 201))["id"].(string)
+			redeem(folderInvite, thirdCookie, 200)
+			access(futurePath, thirdCookie, "view")
+		}
+
 	}
 
 	crossSite := httptest.NewRequest("POST", "https://app.example.com/api/v1/auth/logout", nil)

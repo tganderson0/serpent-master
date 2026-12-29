@@ -3,11 +3,13 @@ import ThemeToggle from './ThemeToggle.vue'
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from './Editor.vue'
+import ShareDialog from './ShareDialog.vue'
+import PageActionIcon from './PageActionIcon.vue'
 import type { HeadingLink } from './headingLinks'
 import {
   createFolder, createPage, deleteFolder, deletePage, loadPage, loadWorkspace, reorderWorkspace,
   renameFolder, renamePage, setFolderArchived, setPageArchived, WorkspaceError,
-  type Folder, type Page, type PageSummary,
+  type Folder, type Page, type PageSummary, type SharedItem, type ShareKind,
 } from './workspaceApi'
 
 const route = useRoute()
@@ -16,6 +18,62 @@ const folders = ref<Folder[]>([])
 const pages = ref<PageSummary[]>([])
 const archivedPages = ref<PageSummary[]>([])
 const archiveOpen = ref(false)
+const sharedItems = ref<SharedItem[]>([])
+const expandedSharedFolders = ref(new Set<string>())
+const selectedSharedFolder = ref<string | null>(null)
+const sharing = ref<{ kind: ShareKind; id: string; label: string }>()
+const sharedRows = computed(() => {
+  const children = new Map<string | null, SharedItem[]>()
+  for (const item of sharedItems.value) {
+    const siblings = children.get(item.parent_id) ?? []
+    siblings.push(item)
+    children.set(item.parent_id, siblings)
+  }
+  const rows: { item: SharedItem; depth: number }[] = []
+  function visit(parent: string | null, depth: number) {
+    for (const item of children.get(parent) ?? []) {
+      rows.push({ item, depth })
+      if (item.is_folder && expandedSharedFolders.value.has(item.id)) visit(item.id, depth + 1)
+    }
+  }
+  visit(null, 0)
+  return rows
+})
+
+function revealSharedFolder(id: string | null) {
+  while (id) {
+    expandedSharedFolders.value.add(id)
+    id = sharedItems.value.find(item => item.id === id)?.parent_id ?? null
+  }
+}
+
+async function openSharedFolder(id: string) {
+  if (selectedSharedFolder.value === id && expandedSharedFolders.value.has(id)) {
+    expandedSharedFolders.value.delete(id)
+    selectedSharedFolder.value = null
+    return
+  }
+  await router.push({ name: 'workspace', query: { folder: id } })
+  if (route.query.folder === id) {
+    selectedSharedFolder.value = id
+    revealSharedFolder(id)
+  }
+}
+
+watch([() => route.query.folder, sharedItems, folders], ([id]) => {
+  if (typeof id !== 'string') {
+    selectedSharedFolder.value = null
+    return
+  }
+  if (sharedItems.value.some(item => item.id === id && item.is_folder)) {
+    selectedSharedFolder.value = id
+    revealSharedFolder(id)
+    archiveOpen.value = false
+  } else if (folders.value.some(item => item.id === id && !item.archived)) {
+    selectFolder(id)
+    archiveOpen.value = false
+  }
+})
 type ItemAction = 'archive' | 'restore' | 'delete'
 type ContextTarget =
   | { kind: 'root' }
@@ -337,6 +395,7 @@ function applyWorkspace(workspace: Awaited<ReturnType<typeof loadWorkspace>>) {
   folders.value = workspace.folders ?? []
   pages.value = workspace.pages ?? []
   archivedPages.value = workspace.archived_pages ?? []
+  sharedItems.value = workspace.shared_items ?? []
 }
 
 type DraggedItem = {
@@ -566,9 +625,14 @@ watch([pageId, loading, workspaceError], async ([id, pending, error], _, onClean
     const page = await loadPage(id, request.signal)
     if (request.signal.aborted) return
     currentPage.value = page
-    upsertPage(page)
     archiveOpen.value = page.archived
-    if (!page.archived) selectFolder(page.folder_id)
+    if (page.access === 'owner') {
+      upsertPage(page)
+      if (!page.archived) selectFolder(page.folder_id)
+    } else {
+      const item = sharedItems.value.find(item => item.id === page.id && !item.is_folder)
+      revealSharedFolder(item?.parent_id ?? null)
+    }
   } catch (cause) {
     if (!request.signal.aborted) {
       pageError.value = cause instanceof Error ? cause.message : 'Could not open the page.'
@@ -634,9 +698,21 @@ function upsertPage({ id, title, folder_id, archived, sort_order }: Page) {
 }
 
 function updatePage(page: Page) {
-  upsertPage(page)
   currentPage.value = page
-  selectFolder(page.folder_id)
+  if (page.access === 'owner') {
+    upsertPage(page)
+    selectFolder(page.folder_id)
+  } else {
+    const item = sharedItems.value.find(item => item.id === page.id && !item.is_folder)
+    if (item) item.label = page.title
+  }
+}
+
+function shareContextItem() {
+  const target = contextTarget.value
+  if (target?.kind === 'page') sharing.value = { kind: 'page', id: target.id, label: target.label }
+  if (target?.kind === 'folder') sharing.value = { kind: 'folder', id: target.folder.id, label: target.folder.name }
+  dismissContextMenu()
 }
 
 const contextArchived = computed(() => {
@@ -1113,6 +1189,31 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
                   </li>
                 </ul>
               </nav>
+              <nav aria-label="Shared with me" class="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <h2 class="px-2 text-sm font-semibold">Shared with me</h2>
+                <p v-if="!sharedItems.length" class="px-2 text-sm text-slate-600 dark:text-slate-400">No shared items</p>
+                <ul v-else class="space-y-0.5">
+                  <li v-for="{ item, depth } in sharedRows" :key="item.id"
+                    :style="{ paddingInlineStart: Math.min(depth, 8) * 12 + 'px' }">
+                    <button v-if="item.is_folder" type="button" class="workspace-item text-sm"
+                      :class="{ 'bg-slate-100 dark:bg-slate-800': selectedSharedFolder === item.id }"
+                      :aria-expanded="expandedSharedFolders.has(item.id)" @click="openSharedFolder(item.id)">
+                      <span class="flex items-center gap-2">
+                        <span aria-hidden="true">{{ expandedSharedFolders.has(item.id) ? '▾' : '▸' }}</span>
+                        <span class="truncate">{{ item.label }}</span>
+                        <span v-if="!item.parent_id" class="ml-auto shrink-0 truncate text-xs text-slate-500 dark:text-slate-400">{{ item.owner_name }}</span>
+                      </span>
+                    </button>
+                    <RouterLink v-else :to="{ name: 'workspace', params: { pageId: item.id } }"
+                      class="workspace-item text-sm" active-class="bg-slate-100 dark:bg-slate-800">
+                      <span class="flex items-center gap-2">
+                        <span class="truncate">{{ item.label }}</span>
+                        <span v-if="!item.parent_id" class="ml-auto shrink-0 truncate text-xs text-slate-500 dark:text-slate-400">{{ item.owner_name }}</span>
+                      </span>
+                    </RouterLink>
+                  </li>
+                </ul>
+              </nav>
               <div class="border-t border-slate-200 pt-3 dark:border-slate-800">
                 <button type="button" class="workspace-item text-sm"
                   :disabled="busy" @click="archiveOpen = true; creating = null">
@@ -1171,10 +1272,12 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
         <Editor v-else-if="currentPage" ref="pageEditor" :key="`${currentPage.id}:${currentPage.archived}`" :page="currentPage"
           :folders="folderRows" :pages="pages" :initially-editing="initiallyEditing" :page-action-busy="pageActionBusy || busy || reordering" :moving-page="reordering"
           @headings="headings = $event" @active-heading="activeHeading = $event"
-          @saved="updatePage" @page-action="changePage" />
-        <p v-else class="p-4 text-slate-600 dark:text-slate-400">Create a page or select one to start writing.</p>
+          @saved="updatePage" @page-action="changePage"
+          @share="sharing = { kind: 'page', id: currentPage.id, label: currentPage.title }" />
+        <p v-else class="p-4 text-slate-600 dark:text-slate-400">{{ selectedSharedFolder ? 'Select a page in this shared folder.' : 'Create a page or select one to start writing.' }}</p>
       </section>
     </div>
+    <ShareDialog v-if="sharing" :target="sharing" @close="sharing = undefined" />
     <dialog id="workspace-search" ref="searchDialog" aria-label="Search workspace" @click.self="searchDialog?.close()"
       class="mx-auto mt-[min(16vh,8rem)] w-[calc(100%_-_2rem)] max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
       <form class="flex items-center gap-3 px-4 py-3" @submit.prevent="openSearchResult()">
@@ -1210,27 +1313,45 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
       </p>
     </dialog>
     <div ref="contextMenu" popover="manual" role="menu" :aria-label="`Actions for ${contextLabel}`"
-      class="fixed inset-auto m-0 max-h-[calc(100dvh-1rem)] w-max min-w-40 max-w-[calc(100vw-1rem)] overflow-auto rounded-lg border border-slate-200 bg-white p-1 text-sm text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      class="workspace-context-menu fixed inset-auto m-0 max-h-[calc(100dvh-1rem)] w-max min-w-40 max-w-[calc(100vw-1rem)] overflow-auto rounded-lg border border-slate-200 bg-white p-1 text-sm text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       @keydown="contextMenuKey" @contextmenu.prevent>
       <template v-if="contextTarget?.kind === 'page'">
-        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextOpenPage">Open page</button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextOpenPage">
+          <PageActionIcon name="open" class="size-4" />
+          Open
+        </button>
       </template>
       <template v-if="contextTarget?.kind === 'root' || (contextTarget?.kind === 'folder' && !contextArchived)">
-        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('page')">New page</button>
-        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('folder')">New folder</button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('page')">
+          <PageActionIcon name="newPage" class="size-4" />
+          New page
+        </button>
+        <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="contextCreate('folder')">
+          <PageActionIcon name="newFolder" class="size-4" />
+          New folder
+        </button>
       </template>
       <template v-if="contextTarget && contextTarget.kind !== 'root'">
         <div v-if="!contextArchived || contextTarget.kind === 'page'" role="separator"
           class="my-1 border-t border-slate-200 dark:border-slate-800"></div>
+        <button v-if="!contextArchived" type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="shareContextItem">
+          <PageActionIcon name="share" class="size-4" />
+          Share
+        </button>
         <button type="button" role="menuitem" tabindex="-1" class="workspace-item" @click="openRenameDialog">
-          Rename {{ contextTarget.kind }}
+          <PageActionIcon name="rename" class="size-4" />
+          Rename
         </button>
         <button type="button" role="menuitem" tabindex="-1" class="workspace-item"
           @click="contextItemAction(contextArchived ? 'restore' : 'archive')">
-          {{ contextArchived ? 'Restore' : 'Archive' }} {{ contextTarget.kind }}
+          <PageActionIcon :name="contextArchived ? 'restore' : 'archive'" class="size-4" />
+          {{ contextArchived ? 'Restore' : 'Archive' }}
         </button>
         <button type="button" role="menuitem" tabindex="-1" class="workspace-item text-red-800 dark:text-red-300"
-          @click="contextItemAction('delete')">Delete {{ contextTarget.kind }}</button>
+          @click="contextItemAction('delete')">
+          <PageActionIcon name="delete" class="size-4" />
+          Delete
+        </button>
       </template>
     </div>
     <dialog ref="renameDialog" aria-labelledby="rename-title"
@@ -1453,6 +1574,10 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
 
 .workspace-item {
   @apply block w-full truncate rounded-md px-2 py-1.5 text-left hover:bg-slate-200 dark:hover:bg-slate-700;
+}
+
+.workspace-context-menu > .workspace-item {
+  @apply flex items-center gap-2;
 }
 
 [draggable="true"] {

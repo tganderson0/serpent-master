@@ -44,7 +44,7 @@ export function createPage(body: Schemas['CreatePageInputBody']) {
   return request<Page>('/api/v1/pages', 'POST', body)
 }
 
-export function loadPage(id: string, signal: AbortSignal) {
+export function loadPage(id: string, signal?: AbortSignal) {
   return request<Page>(`/api/v1/pages/${encodeURIComponent(id)}`, 'GET', undefined, signal)
 }
 
@@ -74,4 +74,28 @@ export function renameFolder(id: string, body: Schemas['RenameFolderInputBody'])
 
 export function renamePage(id: string, body: Schemas['RenamePageInputBody']) {
   return request<Page>(`/api/v1/pages/${encodeURIComponent(id)}/name`, 'PUT', body)
+}
+
+export type ShareKind = 'folder' | 'page'
+export type ShareEntry = Schemas['ShareEntry']
+export type SharedItem = Schemas['SharedItem']
+
+export function listShares(kind: ShareKind, id: string, signal?: AbortSignal) {
+  return request<Schemas['SharesResponseBody']>(`/api/v1/shares/${kind}/${encodeURIComponent(id)}`, 'GET', undefined, signal)
+}
+
+export function createShare(kind: ShareKind, id: string, body: Schemas['ShareInputBody']) {
+  return request<ShareEntry>(`/api/v1/shares/${kind}/${encodeURIComponent(id)}`, 'POST', body)
+}
+
+export function updateShareRole(kind: ShareKind, id: string, shareId: string, body: Schemas['UpdateShareRoleInputBody']) {
+  return request<void>(`/api/v1/shares/${kind}/${encodeURIComponent(id)}/${encodeURIComponent(shareId)}`, 'PUT', body)
+}
+
+export function revokeShare(kind: ShareKind, id: string, shareId: string) {
+  return request<void>(`/api/v1/shares/${kind}/${encodeURIComponent(id)}/${encodeURIComponent(shareId)}`, 'DELETE')
+}
+
+export function redeemShare(token: string) {
+  return request<Schemas['RedeemShareResponseBody']>('/api/v1/shares/redeem', 'POST', { token })
 }

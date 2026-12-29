@@ -55,6 +55,12 @@ The API exposes `/api/v1/status`, `/api/docs`, and `/api/openapi.json`. Account 
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database to run `TestAuthPostgres` with `go test ./internal/server`. The test applies migrations and writes test account and session records. Password changes, account administration, and browser test automation are future work.
 
+## Sharing and collaboration
+
+Choose **Share** from the page actions menu or the folder’s context menu. Owners can grant **Can view** or **Can edit** by username, or create a link that grants the selected permission to a signed-in account. Single use and expiration are independent settings. Owners can change a recipient’s permission in the sharing dialog. Opening a valid edit link upgrades existing view access. Used or expired links still open the item for recipients who already have access. Revoking a link also revokes grants issued through it.
+
+Shared pages and folders appear under **Shared with me**. Folder access applies to current and future descendants. Owners manage sharing, moves, archives, and deletes. When someone saves a newer version while you’re editing, the next save compares both versions with the one you opened. Independent changes merge automatically. If edits overlap, the resolver lets you choose or edit the affected Markdown before saving.
+
 ## D&D Beyond references
 
 The optional **Serpentmaster References** Safari extension shows spell, monster, magic item, and class text inside a page. It uses your existing D&D Beyond session in Safari. You can always open a reference by clicking its title, even without the extension.
