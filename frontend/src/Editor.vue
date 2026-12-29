@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language'
+import { LanguageDescription, LanguageSupport, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
+import { classHighlighter } from '@lezer/highlight'
 import { Crepe } from '@milkdown/crepe'
 import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
@@ -334,6 +335,7 @@ onMounted(async () => {
     defaultValue: props.page.markdown,
     featureConfigs: {
       [Crepe.Feature.CodeMirror]: {
+        theme: syntaxHighlighting(classHighlighter),
         languages: [plainText, ...languages],
       },
       [Crepe.Feature.ImageBlock]: {
@@ -829,6 +831,61 @@ function downloadMarkdown() {
   min-height: 55vh;
   overflow-wrap: anywhere;
   padding: 1.25rem var(--document-gutter) 2.5rem;
+}
+
+/* Stable token classes let existing blocks follow the app theme immediately. */
+.document-editor .milkdown .milkdown-code-block {
+  --crepe-color-surface: #f1f5f9;
+  --crepe-color-secondary: #e2e8f0;
+  --crepe-color-surface-low: #e2e8f0;
+  --crepe-color-on-surface-variant: #334155;
+  --code-muted: #475569;
+  --code-line: #e2e8f0;
+  --code-selection: #bfdbfe;
+  --code-keyword: #6b21a8;
+  --code-name: #1e40af;
+  --code-string: #065f46;
+  --code-value: #9a3412;
+  --code-error: #991b1b;
+  border-radius: 0.5rem;
+
+  .cm-editor {
+    color: var(--crepe-color-on-surface);
+    font-size: 0.9375rem;
+  }
+
+  .cm-scroller {
+    font-family: var(--crepe-font-code);
+    line-height: 1.6;
+  }
+
+  .cm-gutters, .tok-comment, .tok-meta { color: var(--code-muted); }
+  .tok-keyword, .tok-operator, .tok-macroName { color: var(--code-keyword); }
+  .tok-definition, .tok-propertyName, .tok-typeName, .tok-className, .tok-link { color: var(--code-name); }
+  .tok-string, .tok-string2, .tok-inserted, .tok-url { color: var(--code-string); }
+  .tok-number, .tok-bool, .tok-atom, .tok-literal { color: var(--code-value); }
+  .tok-invalid, .tok-deleted { color: var(--code-error); }
+
+  .cm-activeLine, .cm-activeLineGutter { background: var(--code-line); }
+  .cm-content { caret-color: currentColor; }
+  .cm-cursor { border-left-color: var(--crepe-color-on-surface); }
+  .cm-editor .cm-selectionBackground, .cm-content ::selection { background: var(--code-selection); }
+  .tools .tools-button-group button { opacity: 1; }
+}
+
+[data-theme="dark"] .document-editor .milkdown .milkdown-code-block {
+  --crepe-color-surface: #0f172a;
+  --crepe-color-secondary: #334155;
+  --crepe-color-surface-low: #1e293b;
+  --crepe-color-on-surface-variant: #e2e8f0;
+  --code-muted: #b6c4d6;
+  --code-line: #1e293b;
+  --code-selection: #304668;
+  --code-keyword: #d8b4fe;
+  --code-name: #93c5fd;
+  --code-string: #86efac;
+  --code-value: #fdba74;
+  --code-error: #fca5a5;
 }
 
 .document-editor .milkdown .milkdown-code-block .language-button {

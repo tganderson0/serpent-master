@@ -17,6 +17,9 @@ importers:
       '@jsquash/webp':
         specifier: ^1.5.0
         version: 1.5.0
+      '@lezer/highlight':
+        specifier: 1.2.5
+        version: 1.2.5
       '@milkdown/crepe':
         specifier: 7.19.0
         version: 7.19.0(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(supports-color@10.2.2)(typescript@5.9.3)
