@@ -2,6 +2,7 @@ name: serpentmaster
 
 services:
   app:
+    restart: unless-stopped
     build:
       context: .
       target: production
@@ -28,6 +29,7 @@ services:
       start_period: 10s
 
   db:
+    restart: unless-stopped
     image: postgres:17.7-alpine
     environment:
       POSTGRES_DB: serpentmaster

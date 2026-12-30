@@ -1,5 +1,6 @@
 services:
   app:
+    restart: "no"
     build:
       target: backend-dev
     environment:
@@ -13,6 +14,9 @@ services:
     command: ["sh", "-ec", "go build -o /app/serpentmaster ./cmd/server && exec /app/serpentmaster"]
     healthcheck:
       start_period: 90s
+
+  db:
+    restart: "no"
 
   frontend:
     build:
