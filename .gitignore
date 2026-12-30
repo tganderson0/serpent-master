@@ -7,3 +7,6 @@ cmd/server/dist/
 # Xcode user settings
 xcuserdata/
 *.xcuserstate
+
+desktop/dist/
+frontend/public/desktop-builds/

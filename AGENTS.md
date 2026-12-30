@@ -9,6 +9,12 @@ Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API
 - Use `make test` for Go tests and Vue type checking. The PostgreSQL integration test runs only when `TEST_DATABASE_URL` points to a dedicated test database. It applies the project's migrations. Use an isolated Compose project for integration work that creates or alters test data.
 - Keep local secrets in `.env` and document new configuration in `.env.example`. Preserve both Compose modes when changing the build or deployment.
 
+## Desktop app
+
+- `desktop/` is a separate Go module for the Wails shell. It loads the Vue UI from the configured Serpentmaster server and uses that server's same-origin API and session cookies. Deploy shared frontend and backend updates to the server. Desktop binaries only need a new release for changes to the shell, its dependencies, or packaging. The prototype has no automatic desktop updater. The public browser-only download page is at `/download`. Stage packages with `make desktop-downloads` before building the hosted image. Use the universal Mac package for both Apple Silicon and Intel.
+- Use the local dev stack for desktop development and smoke tests. Start it with `make dev` and connect the desktop app to `http://localhost:5173` by default. Use an isolated Compose project when creating test accounts or pages. The shell accepts plain HTTP only for loopback addresses.
+- Run `make desktop-test` for the desktop setup tests. Use `make desktop-mac`, `make desktop-windows`, or `make desktop-linux` to build the native shell. See [desktop/README.md](desktop/README.md) for prerequisites and [.github/workflows/desktop.yml](.github/workflows/desktop.yml) for CI builds.
+
 ## Where to make changes
 
 - `cmd/server` owns configuration, pool setup, migrations, and shutdown. `internal/server` owns routing and the production history fallback. Unknown API paths must return an HTTP error.

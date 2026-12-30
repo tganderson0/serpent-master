@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import JellyfinSettings from './JellyfinSettings.vue'
 import ThemeToggle from './ThemeToggle.vue'
+import { desktopWebsitePlatform } from './desktopDownloads'
 import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './stores/auth'
@@ -8,6 +9,7 @@ import { useEditorSettings } from './stores/editorSettings'
 
 const auth = useAuth()
 const editorSettings = useEditorSettings()
+const showDesktopDownload = Boolean(desktopWebsitePlatform())
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
@@ -102,7 +104,11 @@ onMounted(initialize)
     :class="ready && auth.user ? 'max-w-3xl py-6 sm:px-8' : 'max-w-md py-16 sm:py-24'">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-4xl font-semibold tracking-tight">{{ ready && auth.user ? 'Profile & settings' : 'Serpentmaster' }}</h1>
-      <ThemeToggle />
+      <div class="flex items-center gap-3">
+        <RouterLink v-if="showDesktopDownload" :to="{ name: 'desktop-download' }"
+          class="text-sm font-medium underline">Download desktop app</RouterLink>
+        <ThemeToggle />
+      </div>
     </header>
 
     <p v-if="loading" class="mt-6 text-slate-700 dark:text-slate-300" role="status">Checking your session…</p>

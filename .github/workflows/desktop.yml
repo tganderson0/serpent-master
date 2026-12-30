@@ -1,0 +1,60 @@
+name: Desktop builds
+
+on:
+  pull_request:
+    paths:
+      - desktop/**
+      - Makefile
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: mac
+            package: Serpentmaster-macos-universal.zip
+          - runner: windows-2025
+            target: windows
+            package: Serpentmaster.exe
+          - runner: ubuntu-24.04
+            target: linux
+            package: Serpentmaster-linux-amd64.zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: desktop/go.sum
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Test and build macOS app
+        if: runner.os == 'macOS'
+        run: |
+          make desktop-test desktop-mac-universal
+      - name: Test and build Windows executable
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          go test -tags production ./...
+          go build -tags production -ldflags="-H windowsgui" -o dist/Serpentmaster.exe .
+      - name: Test and build Linux executable
+        if: runner.os == 'Linux'
+        run: |
+          make desktop-test desktop-linux
+          zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serpentmaster-${{ matrix.target }}
+          path: desktop/dist/${{ matrix.package }}
+          if-no-files-found: error

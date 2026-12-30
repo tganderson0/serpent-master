@@ -39,6 +39,10 @@ To install Serpentmaster as an app, open the HTTPS site and choose **Install** i
 
 Go applies pending Goose migrations before serving. Inspect service and health status with `docker compose ps` and logs with `docker compose logs app`. Run `make prod-down` to stop production and retain its data.
 
+## Desktop prototype
+
+The Wails desktop app connects to an existing Serpentmaster server, including the local dev stack. See the [desktop build and setup guide](desktop/README.md) for macOS, Windows, and Linux.
+
 ## Development commands
 
 Run these through Compose using the Makefile.

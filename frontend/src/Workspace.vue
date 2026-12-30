@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ThemeToggle from './ThemeToggle.vue'
+import { desktopWebsitePlatform } from './desktopDownloads'
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from './Editor.vue'
@@ -12,6 +13,7 @@ import {
   type Folder, type Page, type PageSummary, type SharedItem, type ShareKind,
 } from './workspaceApi'
 
+const showDesktopDownload = Boolean(desktopWebsitePlatform())
 const route = useRoute()
 const router = useRouter()
 const folders = ref<Folder[]>([])
@@ -1007,6 +1009,8 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
             <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
           </svg>
         </button>
+        <RouterLink v-if="showDesktopDownload" :to="{ name: 'desktop-download' }"
+          class="text-sm font-medium hover:underline">Download desktop app</RouterLink>
         <RouterLink v-if="!loading && !signedOut" :to="{ name: 'profile' }"
           aria-label="Profile and settings" data-tooltip="Profile and settings"
           class="inline-flex shrink-0 items-center justify-center rounded-md p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
