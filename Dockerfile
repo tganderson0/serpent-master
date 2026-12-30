@@ -6,6 +6,10 @@ FROM frontend-dev AS frontend-build
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
+RUN test -s public/desktop-builds/manifest.json \
+    && test -s public/desktop-builds/Serpentmaster-macos-universal.zip \
+    && test -s public/desktop-builds/Serpentmaster.exe \
+    && test -s public/desktop-builds/Serpentmaster-linux-amd64.zip
 RUN pnpm build
 
 FROM golang:1.25.11-alpine AS backend-dev

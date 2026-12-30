@@ -16,8 +16,8 @@ Build from the repository root with Go 1.26 or newer. The desktop app has its ow
 
 Run `make desktop-test` for the setup tests. The Desktop builds workflow packages a macOS app ZIP, a Windows executable, and a Linux ZIP. Build artifacts are intended for prototype testing. Navigation and external links currently follow the platform webview's behavior.
 
-## Host desktop downloads
+## Publish desktop downloads
 
-The website exposes `/download` to desktop browsers. To include binaries in the hosted web build, collect the files from the Desktop builds workflow into one directory and run `make desktop-downloads DESKTOP_ARTIFACT_DIR=/path/to/artifacts` before building and deploying the production image. For local builds, package the Linux binary with `zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster` and run `make desktop-downloads` to stage the contents of `desktop/dist`. Use `make desktop-mac-universal` to build the Mac download for both Apple Silicon and Intel.
+The three published desktop packages and their manifest live in Git under `frontend/public/desktop-builds/`. A regular `docker compose up --build -d` builds the server with these files and serves them at `/download`.
 
-The staging command copies the available packages under `frontend/public/desktop-builds/` and publishes their manifest. The directory is ignored by Git. Vite serves these files in development and embeds them in the production frontend build. The downloads page lists only staged packages and uses browser platform and architecture hints when available. Windows and Linux packages currently target x64.
+When releasing a new desktop shell, collect all three packages from the Desktop builds workflow into one directory and run `make desktop-downloads DESKTOP_ARTIFACT_DIR=/path/to/artifacts`. Review and commit the updated packages and manifest with the shell release. For a local release build, put the three packages in `desktop/dist` and run `make desktop-downloads`. Use `make desktop-mac-universal` for the Mac ZIP and `zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster` for the Linux ZIP. Windows and Linux packages currently target x64.

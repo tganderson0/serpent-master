@@ -9,4 +9,8 @@ xcuserdata/
 *.xcuserstate
 
 desktop/dist/
-frontend/public/desktop-builds/
+/frontend/public/desktop-builds/*
+!/frontend/public/desktop-builds/manifest.json
+!/frontend/public/desktop-builds/Serpentmaster-macos-universal.zip
+!/frontend/public/desktop-builds/Serpentmaster.exe
+!/frontend/public/desktop-builds/Serpentmaster-linux-amd64.zip
