@@ -1199,7 +1199,13 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
                       :class="{ 'bg-slate-100 dark:bg-slate-800': selectedSharedFolder === item.id }"
                       :aria-expanded="expandedSharedFolders.has(item.id)" @click="openSharedFolder(item.id)">
                       <span class="flex items-center gap-2">
-                        <span aria-hidden="true">{{ expandedSharedFolders.has(item.id) ? '▾' : '▸' }}</span>
+                        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                          stroke-linecap="round" stroke-linejoin="round" class="size-3 shrink-0 text-slate-500 dark:text-slate-400"
+                          :class="{ 'rotate-90': expandedSharedFolders.has(item.id) }"><path d="m6 4 4 4-4 4" /></svg>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                          stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
+                          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                        </svg>
                         <span class="truncate">{{ item.label }}</span>
                         <span v-if="!item.parent_id" class="ml-auto shrink-0 truncate text-xs text-slate-500 dark:text-slate-400">{{ item.owner_name }}</span>
                       </span>
@@ -1207,6 +1213,10 @@ async function changePage(action: ItemAction, page = currentPage.value, confirme
                     <RouterLink v-else :to="{ name: 'workspace', params: { pageId: item.id } }"
                       class="workspace-item text-sm" active-class="bg-slate-100 dark:bg-slate-800">
                       <span class="flex items-center gap-2">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                          stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0 text-slate-500 dark:text-slate-400">
+                          <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" />
+                        </svg>
                         <span class="truncate">{{ item.label }}</span>
                         <span v-if="!item.parent_id" class="ml-auto shrink-0 truncate text-xs text-slate-500 dark:text-slate-400">{{ item.owner_name }}</span>
                       </span>
