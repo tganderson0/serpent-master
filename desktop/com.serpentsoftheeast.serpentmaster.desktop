@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Serpentmaster
+Exec=/usr/local/bin/serpentmaster
+Icon=com.serpentsoftheeast.serpentmaster
+Categories=Office;
+Terminal=false

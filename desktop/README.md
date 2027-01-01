@@ -20,4 +20,8 @@ Run `make desktop-test` for the setup tests. The Desktop builds workflow package
 
 The three published desktop packages and their manifest live in Git under `frontend/public/desktop-builds/`. A regular `docker compose up --build -d` builds the server with these files and serves them at `/download`.
 
-When releasing a new desktop shell, collect all three packages from the Desktop builds workflow into one directory and run `make desktop-downloads DESKTOP_ARTIFACT_DIR=/path/to/artifacts`. Review and commit the updated packages and manifest with the shell release. For a local release build, put the three packages in `desktop/dist` and run `make desktop-downloads`. Use `make desktop-mac-universal` for the Mac ZIP and `zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster` for the Linux ZIP. Windows and Linux packages currently target x64.
+When releasing a new desktop shell, collect all three packages from the Desktop builds workflow into one directory and run `make desktop-downloads DESKTOP_ARTIFACT_DIR=/path/to/artifacts`. Review and commit the updated packages and manifest with the shell release. For a local release build, put the three packages in `desktop/dist` and run `make desktop-downloads`. Use `make desktop-mac-universal` for the Mac ZIP and `make desktop-linux desktop-linux-package` for the Linux ZIP. The Linux ZIP includes an app-menu launcher, icon, and installation instructions. Windows and Linux packages currently target x64.
+
+## Updates
+
+Users get web UI and API updates after the server is redeployed and they reload or reopen the app. Desktop shell updates, including icon changes, require downloading the new package from `/download` and replacing the installed app. The prototype has no automatic desktop updater. The saved server address is kept in the user configuration directory.

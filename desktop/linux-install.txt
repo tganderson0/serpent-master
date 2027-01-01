@@ -1,0 +1,13 @@
+Serpentmaster for Linux
+
+Run ./serpentmaster from the extracted folder to try the app.
+
+To install Serpentmaster in the app menu with its icon, run these commands
+from the extracted folder:
+
+  sudo install -Dm755 serpentmaster /usr/local/bin/serpentmaster
+  sudo install -Dm644 com.serpentsoftheeast.serpentmaster.desktop /usr/local/share/applications/com.serpentsoftheeast.serpentmaster.desktop
+  sudo install -Dm644 com.serpentsoftheeast.serpentmaster.png /usr/local/share/icons/hicolor/512x512/apps/com.serpentsoftheeast.serpentmaster.png
+
+Open Serpentmaster from the app menu. To update the desktop shell later,
+download the new ZIP and repeat the installation commands.

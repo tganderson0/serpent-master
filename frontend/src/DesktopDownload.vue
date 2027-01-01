@@ -76,7 +76,7 @@ onMounted(async () => {
             </template>
             <template v-else>
               <li>Install GTK 4 and WebKitGTK 6.0. On Ubuntu 24.04, run <code class="break-words">sudo apt install libgtk-4-1 libwebkitgtk-6.0-4</code>.</li>
-              <li>Extract the archive, open a terminal in that folder, and run <code>./serpentmaster</code>.</li>
+              <li>Extract the archive, open a terminal in that folder, and run <code>./serpentmaster</code>. Follow <code>linux-install.txt</code> to add Serpentmaster and its icon to your app menu.</li>
             </template>
           </ol>
         </section>

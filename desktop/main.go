@@ -55,7 +55,8 @@ func run(override string) error {
 			Handler:        http.NotFoundHandler(),
 			DisableLogging: true,
 		},
-		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Mac:   application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Linux: application.LinuxOptions{ApplicationID: "com.serpentsoftheeast.serpentmaster"},
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath: filepath.Join(configDir, "WebView2"),
 		},

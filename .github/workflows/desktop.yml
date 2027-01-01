@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - desktop/**
+      - frontend/public/favicon.ico
+      - frontend/public/android-chrome-512x512.png
       - Makefile
       - .github/workflows/desktop.yml
   workflow_dispatch:
@@ -44,15 +46,14 @@ jobs:
           make desktop-test desktop-mac-universal
       - name: Test and build Windows executable
         if: runner.os == 'Windows'
-        working-directory: desktop
+        shell: bash
         run: |
-          go test -tags production ./...
-          go build -tags production -ldflags="-H windowsgui" -o dist/Serpentmaster.exe .
+          (cd desktop && go test -tags production ./...)
+          sh desktop/scripts/build-windows.sh
       - name: Test and build Linux executable
         if: runner.os == 'Linux'
         run: |
-          make desktop-test desktop-linux
-          zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster
+          make desktop-test desktop-linux desktop-linux-package
       - uses: actions/upload-artifact@v4
         with:
           name: serpentmaster-${{ matrix.target }}

@@ -35,22 +35,28 @@ test:
 format:
 	$(DEV) run --rm --no-deps app gofmt -w cmd internal migrations
 
-.PHONY: desktop-test desktop-mac desktop-windows desktop-linux
+.PHONY: desktop-test desktop-mac desktop-windows desktop-linux desktop-linux-package
 
 desktop-test:
 	cd desktop && go test -tags production ./...
 
 desktop-mac:
-	mkdir -p desktop/dist/Serpentmaster.app/Contents/MacOS
+	mkdir -p desktop/dist/Serpentmaster.app/Contents/MacOS desktop/dist/Serpentmaster.app/Contents/Resources
+	sips -s format icns frontend/public/android-chrome-512x512.png --out desktop/dist/Serpentmaster.app/Contents/Resources/Serpentmaster.icns
 	cp desktop/Info.plist desktop/dist/Serpentmaster.app/Contents/Info.plist
-	cd desktop && go build -tags production -o dist/Serpentmaster.app/Contents/MacOS/Serpentmaster .
+	cd desktop && go build -tags production -o dist/Serpentmaster-macos-native .
+	mv desktop/dist/Serpentmaster-macos-native desktop/dist/Serpentmaster.app/Contents/MacOS/Serpentmaster
 	codesign --force --sign - desktop/dist/Serpentmaster.app
 
 desktop-windows:
-	cd desktop && go build -tags production -ldflags="-H windowsgui" -o dist/Serpentmaster.exe .
+	sh desktop/scripts/build-windows.sh
 
 desktop-linux:
 	cd desktop && go build -tags production -o dist/serpentmaster .
+
+desktop-linux-package:
+	cp frontend/public/android-chrome-512x512.png desktop/dist/com.serpentsoftheeast.serpentmaster.png
+	zip -j desktop/dist/Serpentmaster-linux-amd64.zip desktop/dist/serpentmaster desktop/com.serpentsoftheeast.serpentmaster.desktop desktop/dist/com.serpentsoftheeast.serpentmaster.png desktop/linux-install.txt
 
 .PHONY: desktop-mac-universal desktop-downloads
 
