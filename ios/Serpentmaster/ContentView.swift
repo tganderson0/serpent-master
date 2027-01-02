@@ -7,6 +7,7 @@ final class AppModel: ObservableObject {
     @Published var workspace: Workspace?
     @Published var error: String?
     @Published var busy = false
+    @Published var restoring = true
 
     func signIn(server: String, username: String, password: String) async {
         busy = true
@@ -22,25 +23,55 @@ final class AppModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func restore() async {
+        defer { restoring = false }
+        do {
+            guard let saved = try SessionStore.load() else { return }
+            let client = try API(server: saved.server, saved: saved)
+            let current: User = try await client.request("/api/v1/auth/me")
+            let data: Workspace = try await client.request("/api/v1/workspace")
+            api = client
+            user = current
+            workspace = data
+        } catch {
+            if (error as? APIError)?.status == 401 {
+                do { try SessionStore.delete() }
+                catch { self.error = error.localizedDescription; return }
+            }
+            self.error = error.localizedDescription
+        }
+    }
+
     func refresh() async {
         guard let api else { return }
         do { workspace = try await api.request("/api/v1/workspace"); error = nil }
         catch { self.error = error.localizedDescription }
     }
 
-    func signOut() {
-        // Dropping the ephemeral session discards its cookies.
-        api = nil
-        user = nil
-        workspace = nil
+    func signOut() async {
+        guard let api else { return }
+        busy = true
         error = nil
+        defer { busy = false }
+        do {
+            try await api.logout()
+            self.api = nil
+            user = nil
+            workspace = nil
+        } catch {
+            self.error = "Could not sign out: \(error.localizedDescription) Please try again."
+        }
     }
+
 }
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     var body: some View {
-        if model.user == nil { SignInView() } else { WorkspaceView() }
+        Group {
+            if model.restoring { ProgressView("Restoring session…") }
+            else if model.user == nil { SignInView() } else { WorkspaceView() }
+        }.task { if model.restoring { await model.restore() } }
     }
 }
 
@@ -84,7 +115,7 @@ struct WorkspaceView: View {
                 .navigationTitle("Workspace")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Sign out") { model.signOut() }
+                        Button("Sign out") { Task { await model.signOut() } }.disabled(model.busy)
                     }
                 }
         }

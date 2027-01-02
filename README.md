@@ -39,6 +39,10 @@ To install Serpentmaster as an app, open the HTTPS site and choose **Install** i
 
 Go applies pending Goose migrations before serving. Inspect service and health status with `docker compose ps` and logs with `docker compose logs app`. Run `make prod-down` to stop production and retain its data.
 
+## iOS prototype
+
+The native SwiftUI app connects to an existing Serpentmaster server. It supports sign-in, nested folder browsing, and read-only Markdown source. See the [iOS setup and development guide](ios/README.md) for Xcode, simulator, session, and current feature details.
+
 ## Desktop prototype
 
 The Wails desktop app connects to an existing Serpentmaster server, including the local dev stack. See the [desktop build and setup guide](desktop/README.md) for macOS, Windows, and Linux.

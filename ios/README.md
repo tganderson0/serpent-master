@@ -4,7 +4,7 @@ Open `Serpentmaster.xcodeproj` in Xcode and run the Serpentmaster scheme on an i
 
 Enter the server origin and an existing account's credentials. Browse folders and pages, pull down to refresh, and select a page to read its Markdown source. The prototype does not yet render formatted Markdown, show shared or archived items, or edit pages. Password changes must be performed in the web app.
 
-The app remembers the server origin, but not the password. Its session cookie is held in memory and discarded when signing out or closing the app; signing out locally does not revoke the server-side session. HTTPS is required except for loopback HTTP development. The app does not support server URLs with a path prefix.
+The app remembers the server origin, but not the password. It stores the active session cookie in the device Keychain and restores it on launch. Signing out calls the server to revoke the session and removes it from Keychain; if the server cannot be reached, sign-out remains pending and can be retried. HTTPS is required except for loopback HTTP development. The app does not support server URLs with a path prefix.
 
 To check the simulator build without signing:
 

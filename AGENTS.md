@@ -9,6 +9,13 @@ Serpentmaster is a self-hosted web starter. Go, Chi, and Huma serve the JSON API
 - Use `make test` for Go tests and Vue type checking. The PostgreSQL integration test runs only when `TEST_DATABASE_URL` points to a dedicated test database. It applies the project's migrations. Use an isolated Compose project for integration work that creates or alters test data.
 - Keep local secrets in `.env` and document new configuration in `.env.example`. Preserve both Compose modes when changing the build or deployment.
 
+## iOS app
+
+- `ios/` contains the native SwiftUI app, which connects to the existing server API. Open `ios/Serpentmaster.xcodeproj` in Xcode; see [ios/README.md](ios/README.md) for setup, simulator builds, authentication, and current prototype limitations.
+- Implement web UI features in the iOS app as well, adapting the experience to iOS. The existing prototype has outstanding parity gaps; account for them when planning and changing features.
+- The app saves its session in the device Keychain and calls the server logout endpoint when signing out. Preserve secure session handling and the existing API's account scoping.
+- Use `make dev` and `http://localhost:5173` for simulator development. Use an isolated Compose project for test accounts and pages. Build with the `xcodebuild` command documented in the iOS README.
+
 ## Desktop app
 
 - `desktop/` is a separate Go module for the Wails shell. It loads the Vue UI from the configured Serpentmaster server and uses that server's same-origin API and session cookies. Deploy shared frontend and backend updates to the server. Desktop binaries only need a new release for changes to the shell, its dependencies, or packaging. The prototype has no automatic desktop updater. The public browser-only download page is at `/download`. The hosted image includes the published packages from `frontend/public/desktop-builds/`. When releasing a new desktop shell, refresh and commit those packages and their manifest with `make desktop-downloads`. Use the universal Mac package for both Apple Silicon and Intel.
