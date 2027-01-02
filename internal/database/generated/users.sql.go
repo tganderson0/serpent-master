@@ -15,7 +15,7 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (username, password_hash)
 VALUES ($1, $2)
 ON CONFLICT (lower(username)) DO NOTHING
-RETURNING id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at
+RETURNING id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at, session_version
 `
 
 type CreateUserParams struct {
@@ -35,12 +35,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.MustChangePassword,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SessionVersion,
 	)
 	return i, err
 }
 
 const findUserByUsername = `-- name: FindUserByUsername :one
-SELECT id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at
+SELECT id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at, session_version
 FROM users
 WHERE lower(username) = lower($1::text)
 `
@@ -57,12 +58,13 @@ func (q *Queries) FindUserByUsername(ctx context.Context, username string) (User
 		&i.MustChangePassword,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SessionVersion,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at FROM users WHERE id = $1
+SELECT id, username, password_hash, is_admin, is_active, must_change_password, created_at, updated_at, session_version FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -77,6 +79,7 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.MustChangePassword,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SessionVersion,
 	)
 	return i, err
 }
@@ -98,4 +101,13 @@ func (q *Queries) RehashPassword(ctx context.Context, arg RehashPasswordParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const revokeUserSessions = `-- name: RevokeUserSessions :exec
+UPDATE users SET session_version = session_version + 1 WHERE id = $1
+`
+
+func (q *Queries) RevokeUserSessions(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, revokeUserSessions, id)
+	return err
 }

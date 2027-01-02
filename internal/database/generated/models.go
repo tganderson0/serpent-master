@@ -50,6 +50,7 @@ type User struct {
 	MustChangePassword bool
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	SessionVersion     int64
 }
 
 type WorkspaceShare struct {

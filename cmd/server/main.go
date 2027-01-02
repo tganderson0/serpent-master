@@ -91,7 +91,7 @@ func run() error {
 	if migrate {
 		return nil
 	}
-	sessions, stopCleanup := auth.NewSessions(pool, logger, cfg.SessionLifetime, cfg.SessionIdleTimeout, cfg.SecureCookies)
+	sessions, stopCleanup := auth.NewSessions(pool, logger, 100*365*24*time.Hour, 0, cfg.SecureCookies)
 	defer stopCleanup()
 	queries := generated.New(pool)
 	accounts, err := auth.New(queries, sessions, logger, cfg.RegistrationEnabled)

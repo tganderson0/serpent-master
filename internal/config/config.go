@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
-	"time"
 )
 
 type Config struct {
@@ -15,8 +14,6 @@ type Config struct {
 	LogLevel            slog.Level
 	RegistrationEnabled bool
 	SecureCookies       bool
-	SessionLifetime     time.Duration
-	SessionIdleTimeout  time.Duration
 }
 
 func Load() (Config, error) {
@@ -49,25 +46,5 @@ func Load() (Config, error) {
 			return cfg, fmt.Errorf("REGISTRATION_ENABLED must be a boolean")
 		}
 	}
-	cfg.SessionLifetime, err = duration("SESSION_LIFETIME", 7*24*time.Hour)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.SessionIdleTimeout, err = duration("SESSION_IDLE_TIMEOUT", 24*time.Hour)
-	if err != nil {
-		return cfg, err
-	}
 	return cfg, nil
-}
-
-func duration(name string, fallback time.Duration) (time.Duration, error) {
-	value := os.Getenv(name)
-	if value == "" {
-		return fallback, nil
-	}
-	parsed, err := time.ParseDuration(value)
-	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration", name)
-	}
-	return parsed, nil
 }

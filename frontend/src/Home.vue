@@ -80,14 +80,15 @@ async function submit() {
   }
 }
 
-async function logout() {
+async function logout(everywhere = false) {
   busy.value = true
   error.value = ''
   try {
-    await auth.logout()
+    if (everywhere) await auth.logoutEverywhere()
+    else await auth.logout()
     showForm(false)
     username.value = ''
-    notice.value = 'You signed out.'
+    notice.value = everywhere ? 'You signed out everywhere.' : 'You signed out.'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not sign out. Try again.'
   } finally {
@@ -120,8 +121,11 @@ onMounted(initialize)
     <section v-if="ready && auth.user" class="mt-6" aria-labelledby="account-heading">
       <h2 id="account-heading" class="text-xl font-medium">Signed in as {{ auth.user.username }}</h2>
       <RouterLink to="/editor" class="mt-4 mr-4 inline-block font-medium underline">Open workspace</RouterLink>
-      <button class="mt-4 rounded bg-slate-900 dark:bg-slate-200 px-4 py-2 text-white dark:text-slate-950 disabled:opacity-60" type="button" :disabled="busy" @click="logout">
+      <button class="mt-4 rounded bg-slate-900 dark:bg-slate-200 px-4 py-2 text-white dark:text-slate-950 disabled:opacity-60" type="button" :disabled="busy" @click="logout(false)">
         {{ busy ? 'Signing out…' : 'Sign out' }}
+      </button>
+      <button class="mt-4 ml-3 rounded border border-slate-500 px-4 py-2 disabled:opacity-60" type="button" :disabled="busy" @click="logout(true)">
+        Sign out everywhere
       </button>
     </section>
 

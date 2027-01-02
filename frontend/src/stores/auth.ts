@@ -66,5 +66,11 @@ export const useAuth = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, registrationEnabled, refreshSession, refresh, register, login, logout }
+  async function logoutEverywhere() {
+    const response = await request('/api/v1/auth/logout-everywhere', { method: 'POST' })
+    await check(response)
+    user.value = null
+  }
+
+  return { user, registrationEnabled, refreshSession, refresh, register, login, logout, logoutEverywhere }
 })

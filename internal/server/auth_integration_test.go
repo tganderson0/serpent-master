@@ -631,6 +631,29 @@ func TestAuthPostgres(t *testing.T) {
 	}
 	call(router, "GET", "me", "", next, 401)
 
+	// Revocation affects all sessions of this account, including the caller, but not other accounts.
+	revocationAccounts, err := auth.New(generated.New(pool), sessions, logger, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocationRouter := Router(pool.Ping, nil, revocationAccounts, nil, nil)
+	otherName := "test_" + strings.ToLower(rand.Text()[:15])
+	defer pool.Exec(context.Background(), "DELETE FROM users WHERE username = $1", otherName)
+	call(revocationRouter, "POST", "register", credentials(otherName, password), nil, 201)
+	otherSession := call(revocationRouter, "POST", "login", credentials(otherName, password), nil, 200).Result().Cookies()[0]
+	deviceOne := call(revocationRouter, "POST", "login", credentials(username, password), nil, 200).Result().Cookies()[0]
+	deviceTwo := call(revocationRouter, "POST", "login", credentials(username, password), nil, 200).Result().Cookies()[0]
+	revoked := call(revocationRouter, "POST", "logout-everywhere", "", deviceOne, 204)
+	if cleared := revoked.Result().Cookies(); len(cleared) != 1 || cleared[0].MaxAge >= 0 {
+		t.Fatal("sign out everywhere did not clear the current cookie")
+	}
+	call(revocationRouter, "GET", "me", "", deviceOne, 401)
+	call(revocationRouter, "GET", "me", "", deviceTwo, 401)
+	call(revocationRouter, "GET", "me", "", otherSession, 200)
+	call(revocationRouter, "POST", "logout-everywhere", "", deviceTwo, 401)
+	fresh := call(revocationRouter, "POST", "login", credentials(username, password), nil, 200).Result().Cookies()[0]
+	call(revocationRouter, "GET", "me", "", fresh, 200)
+
 	expiring := call(router, "POST", "login", credentials(username, password), nil, 200).Result().Cookies()[0]
 	hash := sha256.Sum256([]byte(expiring.Value))
 	storedToken := base64.RawURLEncoding.EncodeToString(hash[:])

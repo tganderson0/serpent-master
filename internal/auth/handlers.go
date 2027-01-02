@@ -18,6 +18,7 @@ import (
 )
 
 const userIDKey = "user_id"
+const sessionVersionKey = "session_version"
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{3,32}$`)
 
@@ -85,6 +86,10 @@ func Register(api huma.API, service *Service) {
 		OperationID: "logout", Method: http.MethodPost, Path: "/api/v1/auth/logout",
 		DefaultStatus: http.StatusNoContent,
 	}, service.logout)
+	huma.Register(api, huma.Operation{
+		OperationID: "logout-everywhere", Method: http.MethodPost, Path: "/api/v1/auth/logout-everywhere",
+		DefaultStatus: http.StatusNoContent, Errors: []int{401},
+	}, service.logoutEverywhere)
 	huma.Register(api, huma.Operation{
 		OperationID: "current-user", Method: http.MethodGet, Path: "/api/v1/auth/me", Errors: []int{401},
 	}, service.me)
@@ -191,10 +196,25 @@ func (s *Service) login(ctx context.Context, input *credentials) (*userResponse,
 		return nil, s.internal(ctx, "renew session", err)
 	}
 	s.sessions.Put(ctx, userIDKey, user.ID.String())
+	s.sessions.Put(ctx, sessionVersionKey, user.SessionVersion)
 	return responseFor(user), nil
 }
 
 func (s *Service) logout(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	if err := s.sessions.Destroy(ctx); err != nil {
+		return nil, s.internal(ctx, "destroy session", err)
+	}
+	return nil, nil
+}
+
+func (s *Service) logoutEverywhere(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	user, err := s.currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.queries.RevokeUserSessions(ctx, user.ID); err != nil {
+		return nil, s.internal(ctx, "revoke sessions", err)
+	}
 	if err := s.sessions.Destroy(ctx); err != nil {
 		return nil, s.internal(ctx, "destroy session", err)
 	}
@@ -223,12 +243,14 @@ func (s *Service) currentUser(ctx context.Context) (generated.User, error) {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return generated.User{}, s.internal(ctx, "load session account", err)
 	}
-	if err != nil || !user.IsActive {
+	if err != nil || !user.IsActive || s.sessions.GetInt64(ctx, sessionVersionKey) != user.SessionVersion {
 		if err := s.sessions.Destroy(ctx); err != nil {
 			return generated.User{}, s.internal(ctx, "destroy inactive account session", err)
 		}
 		return generated.User{}, huma.Error401Unauthorized("Sign in to continue.")
 	}
+	// Refresh the persistent cookie during use; browsers may cap its lifetime.
+	s.sessions.SetDeadline(ctx, time.Now().Add(s.sessions.Lifetime))
 	return user, nil
 }
 
