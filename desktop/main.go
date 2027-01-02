@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 func main() {
@@ -61,6 +63,11 @@ func run(override string) error {
 			WebviewUserDataPath: filepath.Join(configDir, "WebView2"),
 		},
 	})
+	if icon := dockIcon(); icon != nil {
+		app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(*application.ApplicationEvent) {
+			app.SetIcon(icon)
+		})
+	}
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Serpentmaster",
 		URL:       startURL,
@@ -70,4 +77,20 @@ func run(override string) error {
 		MinHeight: 400,
 	})
 	return app.Run()
+}
+
+func dockIcon() []byte {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	// An unbundled development binary has no Resources directory.
+	icon, _ := os.ReadFile(filepath.Join(filepath.Dir(executable), "..", "Resources", "Serpentmaster.icns"))
+	if len(icon) == 0 {
+		return nil
+	}
+	return icon
 }
