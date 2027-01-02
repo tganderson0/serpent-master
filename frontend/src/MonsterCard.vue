@@ -21,12 +21,23 @@ const art = computed(() => {
       <div class="columns">
         <div v-for="(row, i) in lines" :key="i" :class="row.kind">
           <template v-if="row.kind === 'scores'">
-            <div v-for="(group, n) in row.groups" :key="n" class="grid-stats">
-              <span></span><span></span><small>Mod</small><small>Save</small>
-              <template v-for="cells in group" :key="cells[0]">
-                <span v-for="(cell, j) in cells" :key="j">{{ cell }}</span>
-              </template>
-            </div>
+            <table v-for="(group, n) in row.groups" :key="n" class="grid-stats">
+              <caption class="sr-only">Ability scores ({{ group.map(cells => cells[0]).join(', ') }})</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Ability</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Mod</th>
+                  <th v-if="row.hasSaves" scope="col">Save</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="cells in group" :key="cells[0]">
+                  <th scope="row">{{ cells[0] }}</th>
+                  <td v-for="(cell, j) in cells.slice(1)" :key="j">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
           </template>
           <template v-else-if="row.kind === 'stat'">
             <b>{{ row.label }}</b> <ReferenceText :text="row.value" :links="card.links" :offset="row.offset" />
@@ -90,20 +101,25 @@ const art = computed(() => {
 .monster .initiative { margin-left: 12px; }
 .monster .text { margin-bottom: 9px; white-space: pre-line; }
 .monster .scores { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
-.monster .grid-stats {
-  display: grid;
-  grid-template-columns: 1.2fr repeat(3, 1fr);
+.monster table.grid-stats {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0 1px;
   text-align: center;
   color: var(--ink);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
-  row-gap: 1px;
 }
-.grid-stats small { text-transform: uppercase; color: #536169; font-size: 11px; }
-.grid-stats span:nth-child(n+5) { background: #efe4d6; padding: 3px 0; }
-.grid-stats:last-child span:nth-child(n+5) { background: #dadbd1; }
-.grid-stats span:nth-child(4n+1) { font-weight: bold; }
-.grid-stats span:nth-child(4n+3), .grid-stats span:nth-child(4n) { box-shadow: inset 0 0 0 50px #58334817; }
+.monster .grid-stats thead th {
+  text-transform: uppercase;
+  color: #536169;
+  font-size: 11px;
+  font-weight: normal;
+}
+.monster .grid-stats tbody :is(th, td) { background: #efe4d6; padding: 3px 4px; }
+.monster .grid-stats:last-child tbody :is(th, td) { background: #dadbd1; }
+.monster .grid-stats tbody td:nth-child(n+3) { box-shadow: inset 0 0 0 50px #58334817; }
 .monster img { width: 100%; max-height: 440px; object-fit: contain; border-radius: 6px; }
 .monster .details { grid-column: 1; font-size: 14px; line-height: 1.6; }
 .monster .lore { white-space: pre-line; margin-bottom: 12px; }

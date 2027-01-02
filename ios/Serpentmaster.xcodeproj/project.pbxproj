@@ -7,7 +7,7 @@
   A00000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600;}; buildConfigurationList = A00000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000003; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000005);};
   A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006, A00000000000000000000004); sourceTree = "<group>";};
   A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000007); name = Products; sourceTree = "<group>";};
-  A00000000000000000000006 = {isa = PBXGroup; children = (A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B); path = Serpentmaster; sourceTree = "<group>";};
+  A00000000000000000000006 = {isa = PBXGroup; children = (A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A00000000000000000000017); path = Serpentmaster; sourceTree = "<group>";};
   A00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Serpentmaster.app; sourceTree = BUILT_PRODUCTS_DIR;};
   A00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SerpentmasterApp.swift; sourceTree = "<group>";};
   A00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>";};
@@ -16,7 +16,9 @@
   A0000000000000000000000C = {isa = PBXBuildFile; fileRef = A00000000000000000000008;};
   A0000000000000000000000D = {isa = PBXBuildFile; fileRef = A00000000000000000000009;};
   A0000000000000000000000E = {isa = PBXBuildFile; fileRef = A0000000000000000000000A;};
-  A0000000000000000000000F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E); runOnlyForDeploymentPostprocessing = 0;};
+  A00000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichTextEditor.swift; sourceTree = "<group>";};
+  A00000000000000000000018 = {isa = PBXBuildFile; fileRef = A00000000000000000000017;};
+  A0000000000000000000000F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, A00000000000000000000018); runOnlyForDeploymentPostprocessing = 0;};
   A00000000000000000000010 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
   A00000000000000000000011 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
   A00000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000012; buildPhases = (A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011); buildRules = (); dependencies = (); name = Serpentmaster; productName = Serpentmaster; productReference = A00000000000000000000007; productType = "com.apple.product-type.application";};

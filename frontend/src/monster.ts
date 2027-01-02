@@ -1,19 +1,50 @@
-// Safari's innerText separates table cells with tabs and rows with line breaks.
+const abilities = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA']
+const modernAbility = /^(STR|DEX|CON|INT|WIS|CHA)\s+(\d+)\s+([+−-]?\d+)\s+([+−-]?\d+)$/i
+const classicAbility = /^(STR|DEX|CON|INT|WIS|CHA)\s+(\d+)\s*\(([+−-]?\d+)\)$/i
+const classicScore = /^(\d+)\s*\(([+−-]?\d+)\)$/
+
+function classicScores(lines: string[]) {
+  const start = lines.findIndex(line => /^STR(?:$|\s+\d+\s*\()/i.test(line))
+  if (start < 0) return
+  let end = start
+  const rows: string[][] = []
+  for (const ability of abilities) {
+    const line = lines[end] ?? ''
+    const joined = line.match(classicAbility)
+    if (joined?.[1].toUpperCase() === ability) {
+      rows.push([ability, joined[2], joined[3]])
+      end++
+    } else if (line.toUpperCase() === ability) {
+      const next = lines[end + 1]?.match(classicScore)
+      if (!next) return
+      rows.push([ability, next[1], next[2]])
+      end += 2
+    } else return
+  }
+  return { start, end, rows }
+}
+
+// Safari's innerText can separate table cells with tabs or line breaks.
 export function monsterLines(body: string) {
   const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  const ability = /^(STR|DEX|CON|INT|WIS|CHA)\s+(\d+)\s+([+−-]?\d+)\s+([+−-]?\d+)$/i
-  const scores = lines.map(line => line.match(ability)?.slice(1)).filter(row => !!row)
-  const complete = scores.length === 6 && new Set(scores.map(row => row[0])).size === 6
+  const modern = lines.flatMap(line => {
+    const row = line.match(modernAbility)
+    return row ? [[row[1].toUpperCase(), ...row.slice(2)]] : []
+  })
+  const hasSaves = modern.length === 6 && new Set(modern.map(row => row[0])).size === 6
+  const classic = hasSaves ? undefined : classicScores(lines)
+  const scores = hasSaves ? modern : classic?.rows
   let inserted = false
   let prose = false
   const result = []
   let cursor = 0
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const offset = body.indexOf(line, cursor)
     cursor = offset + line.length
-    if (complete && /^(mod\s+save)$/i.test(line)) continue
-    if (complete && ability.test(line)) {
-      if (!inserted) result.push({ kind: 'scores' as const, groups: [scores.slice(0, 3), scores.slice(3)] })
+    if (hasSaves && /^mod\s+save$/i.test(line)) continue
+    const inClassicTable = classic && index >= classic.start && index < classic.end
+    if (scores && ((hasSaves && modernAbility.test(line)) || inClassicTable)) {
+      if (!inserted) result.push({ kind: 'scores' as const, groups: [scores.slice(0, 3), scores.slice(3)], hasSaves })
       inserted = true
       continue
     }

@@ -27,12 +27,25 @@ struct Workspace: Decodable {
     let pages: [PageSummary]
     let shared_items: [SharedItem]
     let archived_pages: [PageSummary]
+
+    func folderPath(_ id: String?) -> String {
+        var names: [String] = []
+        var seen: Set<String> = []
+        var current = id
+        while let folderID = current, seen.insert(folderID).inserted,
+              let folder = folders.first(where: { $0.id == folderID }) {
+            names.append(folder.name)
+            current = folder.parent_id
+        }
+        return names.isEmpty ? "Workspace" : names.reversed().joined(separator: " / ")
+    }
 }
 struct Page: Decodable {
     let title: String
     let markdown: String
     let folder_id: String?
     let revision: Int32
+    let archived: Bool
     let access: String
 }
 
@@ -182,6 +195,14 @@ final class API {
             }
         }
         return data
+    }
+
+    func editorCookie() -> HTTPCookie? {
+        guard let cookieName, let cookieValue else { return nil }
+        let secure = baseURL.scheme?.lowercased() == "https" ? "; Secure" : ""
+        return HTTPCookie.cookies(withResponseHeaderFields: [
+            "Set-Cookie": "\(cookieName)=\(cookieValue); Path=/; HttpOnly; SameSite=Lax\(secure)"
+        ], for: baseURL).first
     }
 
     func request<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil) async throws -> T {

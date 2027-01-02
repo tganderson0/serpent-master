@@ -14,6 +14,8 @@ const router = createRouter({
     { path: '/profile', alias: '/settings', name: 'profile', component: Home },
     { path: '/download', name: 'desktop-download', component: () => import('./DesktopDownload.vue') },
     { path: '/editor/:pageId?', name: 'workspace', component: () => import('./Workspace.vue') },
+    { path: '/ios/reference', name: 'mobile-reference', component: () => import('./MobileBeyondCard.vue') },
+    { path: '/ios/editor/:pageId', name: 'mobile-editor', component: () => import('./MobileEditor.vue') },
     { path: '/share/:token', name: 'share-link', component: () => import('./ShareLink.vue') },
     { path: '/help/markdown', name: 'markdown-help', component: () => import('./EditorHelp.vue'),
       props: { topic: 'markdown' } },
@@ -28,7 +30,7 @@ router.beforeEach(async (to) => {
   if (to.name === 'desktop-download') {
     return desktopWebsitePlatform() ? true : { name: 'home', replace: true }
   }
-  if (to.name === 'home' || to.name === 'profile') return
+  if (to.name === 'home' || to.name === 'profile' || to.name === 'mobile-reference') return
 
   try {
     const user = await useAuth(pinia).refreshSession()

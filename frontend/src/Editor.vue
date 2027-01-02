@@ -14,6 +14,12 @@ import {
   listItemSchema,
   orderedListSchema,
   wrapInBlockTypeCommand,
+  toggleEmphasisCommand,
+  toggleInlineCodeCommand,
+  toggleStrongCommand,
+  wrapInBulletListCommand,
+  wrapInHeadingCommand,
+  wrapInOrderedListCommand,
 } from '@milkdown/kit/preset/commonmark'
 import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
@@ -77,11 +83,15 @@ const props = defineProps<{
   page: Page
   pages: PageSummary[]
   initiallyEditing?: boolean
+  embedded?: { autosave: boolean }
   pageActionBusy?: boolean
   movingPage?: boolean
   folders: { folder: Folder; path: string }[]
 }>()
 const emit = defineEmits<{
+  ready: []
+  close: []
+  startupError: []
   saved: [page: Page]
   share: []
   pageAction: [action: 'archive' | 'restore' | 'delete']
@@ -155,7 +165,9 @@ const canWritePage = computed(() =>
 )
 const canSaveEdits = computed(() => editing.value && canWritePage.value && dirty.value)
 const canPublish = computed(() => editing.value && canWritePage.value)
-const canAutosave = computed(() => editorSettings.autosave && canWritePage.value && dirty.value && !saveFailed.value)
+const canAutosave = computed(() =>
+  (props.embedded?.autosave ?? editorSettings.autosave) && canWritePage.value && dirty.value && !saveFailed.value,
+)
 
 watch([title, folderId, markdown], () => { saveFailed.value = false })
 watch([canAutosave, title, folderId, markdown], ([enabled], _previous, onCleanup) => {
@@ -454,8 +466,10 @@ onMounted(async () => {
     baseline.value = { ...props.page, markdown: markdown.value }
     ready.value = true
     if (props.initiallyEditing && !props.page.archived) await setEditing(true)
+    emit('ready')
   } catch {
     error.value = 'The editor could not start. Reload the page to try again.'
+    emit('startupError')
   }
 })
 
@@ -473,6 +487,38 @@ onBeforeUnmount(() => {
     void initialization.then(() => instance.destroy(), () => instance.destroy())
   }
 })
+
+const touchFormats = [
+  { label: 'Bold', symbol: 'B', style: 'font-bold', command: toggleStrongCommand },
+  { label: 'Italic', symbol: 'I', style: 'font-serif italic', command: toggleEmphasisCommand },
+  { label: 'Inline code', symbol: '</>', style: 'font-mono', command: toggleInlineCodeCommand },
+  { label: 'Heading', symbol: 'H', style: 'font-semibold', command: wrapInHeadingCommand, level: 2 },
+  { label: 'Bulleted list', symbol: '• ≡', command: wrapInBulletListCommand },
+  { label: 'Numbered list', symbol: '1 ≡', command: wrapInOrderedListCommand },
+] as const
+
+function applyTouchFormat(format: typeof touchFormats[number]) {
+  if (!editing.value || !canWritePage.value) return
+  editor?.editor.action(ctx => {
+    const commands = ctx.get(commandsCtx)
+    if ('level' in format) commands.call(format.command.key, format.level)
+    else commands.call(format.command.key)
+    ctx.get(editorViewCtx).focus()
+  })
+}
+
+async function closeEditor() {
+  if (!props.embedded) {
+    await setEditing(false)
+  } else if (await confirmNavigation()) {
+    emit('close')
+  }
+}
+
+async function finishPublishing() {
+  if (props.embedded) emit('close')
+  else await setEditing(false)
+}
 
 async function setEditing(value: boolean) {
   if (!editor || !ready.value || (value && !mayEdit.value)) return
@@ -549,7 +595,7 @@ function handlePageShortcut(event: KeyboardEvent) {
 async function saveEdits(publish: boolean) {
   if (publish ? !canPublish.value : !canSaveEdits.value) return
   if (!hasUnsavedChanges()) {
-    if (publish) await setEditing(false)
+    if (publish) await finishPublishing()
     return
   }
 
@@ -558,7 +604,7 @@ async function saveEdits(publish: boolean) {
   publishing.value = publish
   try {
     if (!await save(undefined, publish)) return
-    if (publish) await setEditing(false)
+    if (publish) await finishPublishing()
     saveNotice.value = 'Page saved successfully.'
     saveNoticeTimer = window.setTimeout(() => { saveNotice.value = '' }, 4000)
   } finally {
@@ -656,7 +702,7 @@ async function resolveConflict(markdown: string, values: string[]) {
     else draft.folder_id = value || null
   })
   if (await persist(draft, pending.latest, pending.publish)) {
-    if (pending.publish) await setEditing(false)
+    if (pending.publish) await finishPublishing()
     saveNotice.value = 'Merged page saved.'
     window.clearTimeout(saveNoticeTimer)
     saveNoticeTimer = window.setTimeout(() => { saveNotice.value = '' }, 4000)
@@ -781,7 +827,7 @@ function downloadMarkdown() {
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <button type="button" class="page-edit-icon border-slate-300 dark:border-slate-600"
-            aria-label="View page" data-tooltip="View page" :disabled="busy || opening" @click="setEditing(false)">
+            aria-label="View page" data-tooltip="View page" :disabled="busy || opening" @click="closeEditor()">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="size-5">
               <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
               <circle cx="12" cy="12" r="2.5" />
@@ -870,6 +916,15 @@ function downloadMarkdown() {
         <p v-if="error" class="mt-4 text-red-800 dark:text-red-300" role="alert">{{ error }}</p>
         <p v-else-if="!ready" class="mt-4 text-slate-600 dark:text-slate-400" role="status">Loading editor…</p>
         <p class="sr-only" role="status">{{ linkNotice }}</p>
+      </div>
+      <div v-if="embedded && editing" role="group" aria-label="Text formatting"
+        class="document-page-controls sticky top-0 z-10 flex flex-wrap gap-1.5 border-b border-slate-200 bg-white py-2 dark:border-slate-800 dark:bg-slate-950">
+        <button v-for="format in touchFormats" :key="format.label" type="button"
+          :aria-label="format.label" :data-tooltip="format.label" :disabled="!canWritePage"
+          class="page-edit-icon border-slate-300 dark:border-slate-600"
+          @mousedown.prevent @click="applyTouchFormat(format)">
+          <span aria-hidden="true" :class="'style' in format ? format.style : undefined">{{ format.symbol }}</span>
+        </button>
       </div>
       <div ref="root" class="document-editor" :inert="publishing" :class="{ 'view-tasks-enabled': canToggleViewTasks }"
         @click.capture="toggleViewTask" />
