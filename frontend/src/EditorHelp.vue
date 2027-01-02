@@ -74,7 +74,7 @@ const shortcutSections = [
       <h1 class="text-3xl font-semibold">Markdown help</h1>
       <p class="mt-3">
         Use the pencil button to enter Edit mode. For a heading or list, start on a new line and type the marker followed by a space.
-        For blocks such as tables and callouts, type <kbd>/</kbd> in an empty paragraph to open the block menu.
+        For blocks such as tables and callouts, type <kbd>/</kbd> in an empty paragraph to open the block menu. In the iOS source editor, type <kbd>/</kbd> at the start of a line to insert a special-block directive.
       </p>
 
       <dl class="mt-6 divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-700 dark:border-slate-700">

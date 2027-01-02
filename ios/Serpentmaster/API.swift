@@ -14,13 +14,43 @@ struct PageSummary: Decodable, Identifiable {
     let title: String
     let sort_order: Int64?
 }
+struct SharedItem: Decodable, Identifiable {
+    let id: String
+    let parent_id: String?
+    let label: String
+    let is_folder: Bool
+    let can_edit: Bool
+    let owner_name: String
+}
 struct Workspace: Decodable {
     let folders: [Folder]
     let pages: [PageSummary]
+    let shared_items: [SharedItem]
+    let archived_pages: [PageSummary]
 }
 struct Page: Decodable {
     let title: String
     let markdown: String
+    let folder_id: String?
+    let revision: Int32
+    let access: String
+}
+
+struct PageUpdate: Encodable {
+    let title: String
+    let markdown: String
+    let folder_id: String?
+    let revision: Int32
+
+    private enum CodingKeys: String, CodingKey { case title, markdown, folder_id, revision }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        try container.encode(markdown, forKey: .markdown)
+        try container.encode(folder_id, forKey: .folder_id)
+        try container.encode(revision, forKey: .revision)
+    }
 }
 struct User: Decodable {
     let username: String
